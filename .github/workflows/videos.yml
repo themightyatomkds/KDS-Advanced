@@ -1,14 +1,15 @@
-# Celtic videos for the script's ☰ 🎬 Videos board: every hour, the channels' latest videos (tools/videos.js) go to videos.json
-# on the "feeds" branch (one commit, replaced each time, so the branch never grows). The script reads
-# https://raw.githubusercontent.com/themightyatomkds/Kds-Advanced/refs/heads/feeds/videos.json
-name: Celtic videos
+# Small files for the script, made every hour and put on the "feeds" branch (one commit, replaced each time, so it never grows):
+#   videos.json  the channels' latest videos, for the ☰ 🎬 Videos board (tools/videos.js)
+#   refs.json    who refereed each Celtic game and who has the next one, for ⚽ Fixtures (tools/refs.js)
+# The script reads them from https://raw.githubusercontent.com/themightyatomkds/Kds-Advanced/refs/heads/feeds/
+name: Celtic videos and referees
 on:
   schedule:
     - cron: '17 * * * *'
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [tools/videos.js, .github/workflows/videos.yml]
+    paths: [tools/videos.js, tools/refs.js, .github/workflows/videos.yml]
 permissions:
   contents: write
 concurrency:
@@ -20,21 +21,32 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - name: Last good file
+      # a feeds branch that's there but can't be read stops the run here, so neither file gets lost
+      - name: Last good files
+        id: last
         run: |
-          if git fetch -q --depth 1 origin feeds; then git show FETCH_HEAD:videos.json > prev.json || echo '{}' > prev.json
-          else echo '{}' > prev.json; fi
-      - name: Fetch the channels
-        run: node tools/videos.js prev.json videos.json
-      # nothing new (a short YouTube outage): the last good file stays up
+          heads=$(git ls-remote origin refs/heads/feeds)
+          if [ -n "$heads" ]; then git fetch -q --depth 1 origin feeds; fi
+          for f in videos refs; do git show "FETCH_HEAD:$f.json" > "prev-$f.json" 2>/dev/null || echo '{}' > "prev-$f.json"; done
+      - name: Videos
+        run: node tools/videos.js prev-videos.json videos.json
+      - name: Referees
+        if: ${{ !cancelled() && steps.last.outcome == 'success' }}
+        run: node tools/refs.js prev-refs.json refs.json
+      # one that got nothing new (a short outage) stays as it was; nothing new at all: the branch is left alone
       - name: Publish on the feeds branch
-        if: hashFiles('videos.json') != ''
+        if: ${{ !cancelled() && steps.last.outcome == 'success' && (hashFiles('videos.json') != '' || hashFiles('refs.json') != '') }}
         env:
           TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          mkdir pub && cp videos.json pub/ && cd pub
+          mkdir pub
+          for f in videos refs; do
+            if [ -f "$f.json" ]; then cp "$f.json" pub/
+            elif [ "$(cat "prev-$f.json")" != '{}' ]; then cp "prev-$f.json" "pub/$f.json"; fi
+          done
+          cd pub
           git init -q -b feeds
-          git -c user.name='videos bot' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' add videos.json
-          git -c user.name='videos bot' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -qm "Celtic videos $(date -u +'%d %b %H:%M UTC')"
+          git add .
+          git -c user.name='videos bot' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -qm "Celtic videos and referees $(date -u +'%d %b %H:%M UTC')"
           git push -qf "https://x-access-token:${TOKEN}@github.com/${REPO}.git" feeds

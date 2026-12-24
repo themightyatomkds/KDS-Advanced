@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Kerrydale Street themes
 // @namespace    kds-themes
-// @version      3.29
+// @version      3.30
 // @description  Themes, taskbar, filters and scoreboard for Kerrydale Street
 // @match        https://kerrydalestreet.co.uk/*
 // @match        https://www.kerrydalestreet.co.uk/*
@@ -3661,7 +3661,7 @@ const crestExtra = { 'F.C. København': 'FC Copenhagen|Copenhagen' };
 // the user's own logos (2.19): every Scottish club down to the Highland / Lowland leagues, the A-League, and three
 // Copa del Rey sides ESPN doesn't list. [country, names, file], looked at before ESPN's lists.
 // (2.65) The pictures are 120px WebP files in this repository's crests/ folder (crestUrl), not in the script any more
-// (they were 40px data: addresses, blurry blown up on the scoreboard / ⚽ Fixtures card). Originals: Kds-Test-Pages crests/.
+// (they were 40px data: addresses, blurry blown up on the scoreboard / ⚽ Fixtures card).
 const crestUrl = f => ghFile('crests/' + f + '.webp');
 // No Rangers crest, ever (the user's rule, 2.21): left out here, and crestFind never gives one from ESPN either.
 const crestOwn = [
@@ -7075,6 +7075,8 @@ const celticCss = `
       .next .info .tv { display:table; margin:4px auto 0; padding:2px 10px; border-radius:10px; background:var(--k-chip); border:1px solid var(--k-edge);
         font-weight:bold; color:var(--k-strong); -webkit-text-fill-color:var(--k-strong); text-decoration:none; }
       .next .info b { color:var(--k-strong); -webkit-text-fill-color:var(--k-strong); }
+      .next .info button.tv { display:block; width:fit-content; max-width:100%; margin-top:6px; padding:3px 10px; font:bold 12px/1.5 sans-serif; cursor:pointer; }
+      .next .info button.tv i { font-style:normal; font-weight:normal; color:var(--k-soft); -webkit-text-fill-color:var(--k-soft); margin-left:4px; }
       .next .info .uk { color:var(--k-muted); -webkit-text-fill-color:var(--k-muted); font-size:11px; }
       .form { display:flex; justify-content:center; align-items:center; gap:4px; margin:10px 0 0; font-size:11px; color:var(--k-muted);
         -webkit-text-fill-color:var(--k-muted); }
@@ -7293,7 +7295,7 @@ function openCeltic() {
     e.preventDefault(); e.stopPropagation(); spoilAsk();
   }, true);
   const st = load('kdsCelticPick', { tab: 'fx', comp: '' });
-  let fx = null, res = null;
+  let fx = null, res = null, refs = null;
   const crestOf = (name, league, big) => {
     const c = cfg.crests ? crestImg(name, league, big) : [];
     if (c.length) return c[0];
@@ -7344,6 +7346,16 @@ function openCeltic() {
         a.title = tv.title;
         a.innerHTML = tvIcon + moreEsc(tv.ch);
         box.querySelector('.info').append(a);
+      }
+      // (3.30) the referee, once named, with Celtic's record; opens every referee
+      if (refs) {
+        const n = refNext(refs, next), r = n && refSum(refs.games.filter(g => g.ref === n.ref)), who = n && swapText(refs.names[n.ref]);
+        const b = document.createElement('button');
+        b.className = 'tv rfchip';
+        b.innerHTML = whistleIcon + (n ? moreEsc(who) + (spoilOn() ? '' : ` <i>${r.p ? `W${r.w} D${r.d} L${r.l}` : 'no games since 2020'}</i>`) : 'Referee not named yet') + ' ›';
+        b.title = n ? (spoilOn() || !r.p ? 'Referee: ' + who : `Celtic with ${who} since January 2020: won ${r.w}, drew ${r.d}, lost ${r.l}`) : 'Celtic\'s record with every referee';
+        b.onclick = () => openReferees(refs, next);
+        box.querySelector('.info').append(b);
       }
       // (2.43) my prediction, under the teams
       if (cfg.predict) {
@@ -7656,6 +7668,7 @@ function openCeltic() {
   };
   const draw = () => { if (host.isConnected) { drawTop(); drawList(); } };
   tvCheck(true).then(c => { if (c && host.isConnected) drawTop(); });
+  refsGet().then(t => { refs = t; if (t && host.isConnected && fx) drawTop(); });
   root.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { st.tab = b.dataset.t; save('kdsCelticPick', st); drawList(); });
   // a game on now, or kicking off soon: asked again every minute while the board is open
   const tick = fresh => Promise.all([celticSched('fx', fresh), celticSched('res', fresh)]).then(([a, b]) => {
@@ -7829,6 +7842,184 @@ function openOpponent(game) {
     }
     none('.xi', 'ESPN has no line-ups for their last few games.');
   })();
+}
+
+// ---------- Referees (3.30) ----------
+// Who has Celtic's next game, and how Celtic have got on with each referee. ESPN names none and the BBC gives them a game at a time,
+// so the hourly GitHub job (tools/refs.js) keeps refs.json on the feeds branch: every competitive game since January 2020 (the
+// BBC has nothing older) with its referee, score, cards and penalties scored, and who's been named for the next fortnight's games.
+// One file, ~8KB gzipped, kept 30 min in sessionStorage kdsRefs. ⚽ Fixtures' next-game card shows the name and W D L; a tap opens
+// kds-refs: that referee's record and games, then every referee, this season or since 2020 (localStorage kdsRefPick {now, sort});
+// a tap on one opens the same details. Missed penalties aren't in the feed for every game, so only the ones scored are counted.
+// Spoiler mode: the name only.
+const refsUrl = 'https://raw.githubusercontent.com/themightyatomkds/Kds-Advanced/refs/heads/feeds/refs.json';
+const refComps = { P: ['Premiership', 'sco.1'], L: ['League Cup', 'sco.cis'], S: ['Scottish Cup', 'sco.tennents'], C: ['Champions League', 'uefa.champions'],
+  E: ['Europa League', 'uefa.europa'], K: ['Conference League', 'uefa.europa.conf'] };
+const whistleIcon = '<svg viewBox="0 0 16 16" width="14" height="14" style="vertical-align:-2px;margin-right:5px" aria-hidden="true">' +
+  '<path d="M.8 5h9.4a4.6 4.6 0 1 1-4.5 5.6L.8 8.4z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>' +
+  '<circle cx="10.2" cy="9.6" r="1.5" fill="currentColor"/><path d="M6.6 3V1.2M9.4 3l.9-1.7" stroke="currentColor" stroke-width="1.3" fill="none"/></svg>';
+// the file's rows (d.cols names the columns) as objects, newest game first
+function refsRead(d) {
+  if (!d || d.v !== 1 || !Array.isArray(d.cols) || !Array.isArray(d.refs) || !Array.isArray(d.games) || !d.games.length) return null;
+  const games = d.games.map(row => { const g = {}; d.cols.forEach((c, i) => { g[c] = row[i]; }); return g; });
+  return { names: d.refs.map(r => r[1]), games: games.reverse(), next: (d.next || []).filter(n => d.refs[n.ref]), missing: (d.missing || []).length };
+}
+let refsWait = null;
+function refsGet() {
+  try {
+    const kept = JSON.parse(sessionStorage.getItem('kdsRefs') || 'null');
+    if (kept && Date.now() - kept.at < 30 * 6e4) return Promise.resolve(refsRead(kept.d));
+  } catch (e) { /* none */ }
+  return refsWait || (refsWait = fetch(refsUrl, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(d => {
+    refsWait = null;
+    const t = refsRead(d);
+    if (t) try { sessionStorage.setItem('kdsRefs', JSON.stringify({ at: Date.now(), d })); } catch (e) { /* full: not kept */ }
+    return t;
+  }).catch(() => { refsWait = null; return null; }));
+}
+// the BBC's entry for one of ESPN's games (never two Celtic games in a day)
+const refNext = (t, g) => t.next.find(n => Math.abs(n.start - g.start) < 18 * 36e5);
+const refSum = gs => gs.reduce((r, g) => { r.p++; r[g.res.toLowerCase()]++; r.f += g.us; r.a += g.them;
+  ['yc', 'oyc', 'rc', 'orc', 'pen', 'open'].forEach(k => { r[k] += g[k]; }); return r; },
+  { p: 0, w: 0, d: 0, l: 0, f: 0, a: 0, yc: 0, oyc: 0, rc: 0, orc: 0, pen: 0, open: 0 });
+const seasonOf = date => { const y = +date.slice(0, 4) - (date.slice(5, 7) < '07' ? 1 : 0); return y + '-' + String(y + 1).slice(2); };
+function openReferees(t, game) {
+  const { host, q } = openBoard('kds-refs', 'Referees', `
+      ${celticCss}
+      .rb { padding:0 10px 12px; }
+      .next .rn { font:bold 20px sans-serif; color:var(--k-strong); -webkit-text-fill-color:var(--k-strong); margin:4px 0 2px; }
+      .rb > .grp { margin-top:16px; }
+      .rfx { display:grid; grid-template-columns:minmax(0, 1fr) 70px 80px; font-size:12px; margin-top:4px; }
+      .rfx span { padding:5px 0; text-align:center; border-bottom:1px solid var(--k-line); color:var(--k-strong); -webkit-text-fill-color:var(--k-strong); }
+      .rfx .n { text-align:left; color:var(--k-body); -webkit-text-fill-color:var(--k-body); }
+      .rfx .h { font:bold 10px sans-serif; color:var(--k-muted); -webkit-text-fill-color:var(--k-muted); }
+      .chips { display:flex; flex-wrap:wrap; justify-content:center; gap:6px; padding:8px 0 4px; }
+      .chips button, .rmore { background:var(--k-chip); border:1px solid var(--k-edge); border-radius:12px; color:var(--k-soft);
+        -webkit-text-fill-color:var(--k-soft); font:12px sans-serif; padding:4px 12px; cursor:pointer; }
+      .chips button.on { background:var(--k-acc); border-color:var(--k-acc); color:var(--k-onacc); -webkit-text-fill-color:var(--k-onacc); font-weight:bold; }
+      .rmore { display:block; margin:8px auto 0; }
+      .rf { display:grid; grid-template-columns:minmax(0, 1fr) repeat(4, 30px) 42px; align-items:center; column-gap:2px; width:100%; box-sizing:border-box; padding:7px 2px;
+        border:0; border-bottom:1px solid var(--k-line); background:none; font:12px sans-serif; color:var(--k-body); -webkit-text-fill-color:var(--k-body); }
+      .rf > * { text-align:center; font-variant-numeric:tabular-nums; }
+      .rf .nm { text-align:left; min-width:0; overflow-wrap:anywhere; }
+      button.rf { cursor:pointer; }
+      button.rf .nm { color:var(--k-strong); -webkit-text-fill-color:var(--k-strong); text-decoration:underline dotted; text-underline-offset:2px; }
+      .rf .z { color:var(--k-faint); -webkit-text-fill-color:var(--k-faint); }
+      .rf.hd { padding:6px 2px; border-bottom-color:var(--k-edge); }
+      .rf.hd > * { font:bold 10px sans-serif; color:var(--k-muted); -webkit-text-fill-color:var(--k-muted); }
+      .rf.hd button { background:none; border:0; border-radius:4px; padding:3px 0; cursor:pointer; }
+      .rf.hd button.on { background:var(--k-acc); color:var(--k-onacc); -webkit-text-fill-color:var(--k-onacc); }
+      .rf.open { background:var(--k-on); border-bottom-color:transparent; }
+      .rfd { background:var(--k-on); border-bottom:1px solid var(--k-edge); padding:1px 8px 12px; }
+      .since { text-align:center; font:11px sans-serif; color:var(--k-muted); -webkit-text-fill-color:var(--k-muted); margin:10px 0 6px; }
+      .since + .ssn { margin-top:0; }
+      .g .who .nocrest .crest { display:block; margin:0; }
+      .rb .msg { padding:10px 0; }
+  `, '<div class="rtop"></div><div class="rb"></div><div class="hoops"></div>');
+  const body = q('.rb'), pick = load('kdsRefPick', { now: false, sort: 'p' });
+  const el = (cls, html, tag = 'div') => { const x = document.createElement(tag); x.className = cls; if (html != null) x.innerHTML = html; return x; };
+  const pct = r => r.p ? Math.round(r.w / r.p * 100) : 0;
+  // a referee's record: boxes, goals, cards and penalties, then the games by season, newest first (five, the rest behind a tap)
+  const details = i => {
+    const box = el(''), gs = t.games.filter(g => g.ref === i), r = refSum(gs);
+    if (!r.p) { box.append(el('msg', 'No competitive Celtic games since January 2020.')); return box; }
+    box.append(el('since', 'Celtic\'s record since January 2020'), el('ssn', `<div class="big"><b>${r.p}</b><span>played</span></div><div class="big W"><b>${r.w}</b><span>won</span></div>` +
+      `<div class="big D"><b>${r.d}</b><span>drawn</span></div><div class="big L"><b>${r.l}</b><span>lost</span></div>`),
+      el('lead', `Won <b>${pct(r)}%</b> · Goals <b>${r.f}-${r.a}</b> (${r.f > r.a ? '+' : ''}${r.f - r.a})`),
+      el('rfx', '<span class="h"></span><span class="h">Celtic</span><span class="h">Opponents</span>' +
+        [['Yellow cards', r.yc, r.oyc], ['Red cards', r.rc, r.orc], ['Penalties scored', r.pen, r.open]]
+          .map(([n, a, b]) => `<span class="n">${n}</span><span>${a}</span><span>${b}</span>`).join('')));
+    const list = el('');
+    const draw = all => {
+      list.textContent = '';
+      let season = '';
+      (all ? gs : gs.slice(0, 5)).forEach(g => {
+        const s = seasonOf(g.date);
+        if (s !== season) { season = s; list.append(el('mon', s)); }
+        const [comp, league] = refComps[g.comp] || [g.comp, ''], mon = new Date(g.date).toLocaleDateString('en-GB', { month: 'short', timeZone: 'UTC' });
+        const row = el('g', `<div class="dt">${mon}<b>${+g.date.slice(8)}</b></div><div class="who"></div><div class="sc"><span class="r ${g.res}">${g.us}-${g.them}</span>` +
+          (g.how ? `<span class="in">${moreEsc(g.how === 'aet' ? 'AET' : g.how)}</span>` : '') + '</div>');
+        const who = row.querySelector('.who');
+        // the crest sits in its own space: one that can't be found (Kairat) leaves the names level
+        const badge = el('nocrest', null, 'span');
+        if (cfg.crests) badge.append(...crestImg(g.opp, league));
+        who.append(badge, swapText(g.opp));
+        who.insertAdjacentHTML('beforeend', `<span class="ha">(${moreEsc(g.at)})</span><span class="cp">${moreEsc(comp + (g.round ? ' · ' + g.round : ''))}</span>`);
+        list.append(row);
+      });
+      if (gs.length > 5) {
+        const b = el('rmore', all ? 'Show less ▴' : `Show all ${gs.length} games ▾`, 'button');
+        b.onclick = () => draw(!all);
+        list.append(b);
+      }
+    };
+    draw(false);
+    box.append(list);
+    return box;
+  };
+  // the next game's referee
+  const n = game && refNext(t, game);
+  if (game) {
+    const w = celticWhen(game.start), opp = swapText(game.opp);
+    q('.rtop').innerHTML = `<div class="next"><div class="lbl">${moreEsc((game.home || game.neutral ? 'Celtic v ' + opp : opp + ' v Celtic') + ' · ' + w.wd + ' ' + w.day + ' ' + w.mon)}</div>` +
+      `<div class="rn">${n ? moreEsc(swapText(t.names[n.ref])) : 'Not named yet'}</div>` +
+      `<div class="info">${n ? (n.var ? 'VAR: ' + moreEsc(swapText(n.var)) : '') : 'The name shows here once the BBC has it.'}</div></div>`;
+  }
+  document.body.appendChild(host);
+  if (spoilOn()) { body.append(el('msg', '🤐 Records hidden in spoiler mode')); return; }
+  if (n) body.append(details(n.ref));
+  // every referee: this season or since 2020, sorted by a tapped heading
+  body.append(el('grp', 'Every referee'));
+  const all = el('');
+  body.append(all);
+  const table = more => {
+    all.textContent = '';
+    const chips = el('chips'), now = seasonOf(new Date().toISOString());
+    [[true, 'This season'], [false, 'Since January 2020']].forEach(([v, words]) => {
+      const b = el(v === pick.now ? 'on' : '', words, 'button');
+      b.onclick = () => { pick.now = v; save('kdsRefPick', pick); table(false); };
+      chips.append(b);
+    });
+    all.append(chips);
+    const by = {};
+    t.games.filter(g => !pick.now || seasonOf(g.date) === now).forEach(g => (by[g.ref] = by[g.ref] || []).push(g));
+    const rows = Object.keys(by).map(i => Object.assign(refSum(by[i]), { i: +i, name: swapText(t.names[i]) }));
+    if (!rows.length) { all.append(el('msg', 'No games yet this season.')); return; }
+    const cols = [['p', 'P'], ['w', 'W'], ['d', 'D'], ['l', 'L'], ['won', 'Win %']], sort = cols.some(([k]) => k === pick.sort) ? pick.sort : 'p';
+    // by Win %: referees with only a game or two would fill the top, so fewer than five games goes last (not in one season)
+    const few = r => sort === 'won' && !pick.now && r.p < 5;
+    const val = r => sort === 'won' ? r.w / r.p : r[sort];
+    rows.sort((a, b) => few(a) - few(b) || val(b) - val(a) || b.p - a.p || b.w - a.w || a.name.localeCompare(b.name));
+    const hd = el('rf hd', '<span class="nm">Referee</span>');
+    cols.forEach(([k, words]) => {
+      const b = el(k === sort ? 'on' : '', words, 'button');
+      b.onclick = () => { pick.sort = k; save('kdsRefPick', pick); table(more); };
+      hd.append(b);
+    });
+    all.append(hd);
+    (more ? rows : rows.slice(0, 15)).forEach(r => {
+      const row = el('rf', `<span class="nm">${moreEsc(r.name)}</span>` + [r.p, r.w, r.d, r.l].map(v => `<span${v ? '' : ' class="z"'}>${v}</span>`).join('') + `<span>${pct(r)}%</span>`, 'button');
+      row.onclick = () => {
+        const open = row.classList.contains('open');
+        all.querySelectorAll('.rfd').forEach(x => x.remove());
+        all.querySelectorAll('.rf.open').forEach(x => x.classList.remove('open'));
+        if (open) return;
+        const d = el('rfd');
+        d.append(details(r.i));
+        row.classList.add('open');
+        row.after(d);
+      };
+      all.append(row);
+    });
+    if (rows.length > 15) {
+      const b = el('rmore', more ? 'Show less ▴' : `Show all ${rows.length} ▾`, 'button');
+      b.onclick = () => table(!more);
+      all.append(b);
+    }
+    if (rows.some(few)) all.append(el('src', 'Referees with fewer than five games are at the bottom'));
+  };
+  table(false);
+  body.append(el('src', `Every competitive game since January 2020 (${t.games.length}) · from the BBC` + (t.missing ? `<br>${t.missing} more with no referee named` : '')));
 }
 
 // ---------- Live scores ----------
@@ -14881,7 +15072,7 @@ async function sportStandFetch(feed) {
       teams: ((d.standings || {}).entries || []).map(team).sort((a, b) => a.seed - b.seed) }))
   }));
 }
-// F1 teams' badges (sent by the user, cut to their outline, 48px tall WebP; originals in Kds-Test-Pages f1-logos/; since 2.65 files in
+// F1 teams' badges (sent by the user, cut to their outline, 48px tall WebP; since 2.65 files in
 // this repository's f1-logos/)
 const f1Logos = {
   "McLaren": ghFile("f1-logos/mclaren.webp"),
@@ -16168,7 +16359,7 @@ function openSettings() {
       ${settingsThemeCss}
     </style>
     <div class="back"><div class="panel">
-      <div class="head"><b>Settings</b><span>Version 3.29</span></div>
+      <div class="head"><b>Settings</b><span>Version 3.30</span></div>
       <div class="sfind"><input type="text" id="sfind" placeholder="Search settings" autocomplete="off" enterkeyhint="search"><div id="sfindNote" class="note"></div></div>
       <details open><summary>Words</summary>
         <label>Word filter (one per line: word = new word)</label>

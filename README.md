@@ -73,6 +73,7 @@ Most of these can be switched on or off in Settings.
 ### Celtic
 
 - Fixtures and results, with the TV channel where it's known, and games you can add to your calendar
+- Who's refereeing the next game, and Celtic's record with every referee since 2020
 - Squad stats, player cards, players on loan and a look at the next opponent
 - League tables with live scores, what Celtic need in Europe, other leagues and player stats
 - Celtic news and videos in one place
