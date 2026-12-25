@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Kerrydale Street themes
 // @namespace    kds-themes
-// @version      3.33
+// @version      3.34
 // @description  Themes, taskbar, filters and scoreboard for Kerrydale Street
 // @match        https://kerrydalestreet.co.uk/*
 // @match        https://www.kerrydalestreet.co.uk/*
@@ -339,6 +339,7 @@ const cfg = Object.assign({
   multiQuote: true,     // (3.14) "+" beside Quote: pick several posts, then put them all in Fast Reply together
   predict: true,        // (2.43) my score predictions for Celtic's games and how they went
   playerThreads: true,  // (2.69) stats card (and picture) under a player thread's title
+  womenPanel: true,     // (3.34) the women's team's games and table at the top of their thread
   motm: true,           // (2.44) man of the match: vote picker and this game's tally in MOTM threads
   fabScore: true,       // (2.46) countdown to Celtic's next game / its live score beside the ☰ button
   viewer: true,         // (2.47) tap a picture in a post: full screen, pinch to zoom, swipe for the next
@@ -749,7 +750,7 @@ const officeCss = `
   body #wrap, body .wrap, body #page-body, body #inner-wrap, body #contentcolumn, body #page-header { padding-left:0 !important; padding-right:0 !important;
     margin-left:0 !important; margin-right:0 !important; max-width:none !important; border:0 !important; }
   /* the giveaways */
-  [data-kds-float=right], [data-kds-float=left], kds-score, kds-sport, kds-pthread, kds-motm, kds-catch, kds-picknote, kds-pager, kds-warm,
+  [data-kds-float=right], [data-kds-float=left], kds-score, kds-sport, kds-pthread, kds-women, kds-motm, kds-catch, kds-picknote, kds-pager, kds-warm,
     kds-goal, kds-fixtures, [data-kds-gm], [data-kds-livepill], body .pagination:not(#x), body .signature,
     body .avatar-container, body .profile-rank, body .online_indicator, body .post-client-type, body .float-arrow-block, body .posteravatar,
     body .topic-status-chip, body .icon-attachment, body .content iframe, body .content video, body img.avatar, body .headerbar,
@@ -3885,18 +3886,21 @@ function crestTeams(league) {
       return [];
     });
 }
-// the crest for a team name (the real name, before word swaps): the best match in its league, else the others
-async function crestFind(name, league) {
-  // the user's logos first: every word must match, except under a Scottish heading for Scottish clubs ("Hamilton
-  // Accies"), so "Newcastle" (United) never gets the Jets' badge or "QPR" Rangers'
-  const scot = /^sco\./.test(league || '');
+// the user's own logos come first: every word must match, except under a Scottish heading for Scottish clubs ("Hamilton
+// Accies"), so "Newcastle" (United) never gets the Jets' badge or "QPR" Rangers'
+function crestMine(name, scot) {
   let mine = null;
-  if (isRangers(name)) return null;
   crestOwn.forEach(([cc, names, file]) => {
     const pic = crestUrl(file), big = pic;
     const like = teamLike(name, { names: names.split('|') });
     if (like >= (scot && cc === 'sco' ? 0.75 : 1) && (!mine || like > mine.like)) mine = { like, pic, big, name: names.split('|')[0] };
   });
+  return mine;
+}
+// the crest for a team name (the real name, before word swaps): the best match in its league, else the others
+async function crestFind(name, league) {
+  if (isRangers(name)) return null;
+  const mine = crestMine(name, /^sco\./.test(league || ''));
   if (mine && mine.like >= 1) return mine;
   const leagues = [...new Set([league, ...crestLeagues].filter(l => l && l !== 'all'))];
   const lists = await Promise.all(leagues.map(crestTeams));
@@ -3965,6 +3969,8 @@ function crestImg(raw, league, big) {
     };
     img.src = src;
   };
+  // (3.34) the women's teams: the user's own badges and the whole name only ("Forfar Farmington" isn't Forfar Athletic), ESPN not asked
+  if (league === 'sco.w' && !(key in crestKnown)) crestKnown[key] = crestMine(raw);
   if (key in crestKnown) { if (!crestKnown[key]) return []; put(crestKnown[key]); return [img]; }
   img.style.visibility = 'hidden';
   crestFind(raw, league).then(c => { crestKnown[key] = c; img.style.visibility = ''; put(c); });
@@ -4377,44 +4383,43 @@ function espnDay(league, ymd) {
 // every game on one (UK) day from the BBC's scores page data: Scottish League One/Two and the
 // lower leagues too, so it is asked first and ESPN only for games it hasn't got
 const bbcBase = 'https://web-cdn.api.bbci.co.uk/wc-poll-data/container/sport-data-scores-fixtures';
-function bbcDay(ymd) {
-  const iso = ymd.slice(0, 4) + '-' + ymd.slice(4, 6) + '-' + ymd.slice(6);
-  const t = ymdOf(new Date());
-  const url = bbcBase + '?selectedEndDate=' + iso + '&selectedStartDate=' + iso + '&todayDate=' +
-    t.slice(0, 4) + '-' + t.slice(4, 6) + '-' + t.slice(6) +
-    '&urn=urn%3Abbc%3Asportsdata%3Afootball%3Atournament-collection%3Acollated';
-  return scoreDay('bbc2|' + ymd, url, d => (d.eventGroups || []).flatMap(g => (g.secondaryGroups || [])
-    .flatMap(sg => sg.events || [])).map(e => {
-      const label = ((e.periodLabel || {}).value || (e.statusComment || {}).value || '').trim();
-      const off = /postpon|cancel|abandon|suspend/i.test(e.status + ' ' + label);
-      const state = off || e.status === 'PostEvent' ? 'post' : e.status === 'PreEvent' ? 'pre' : 'in';
-      const ht = state === 'in' && /^(HT|half.?time)$/i.test(label);
-      const side = which => {
-        const x = e[which] || {};
-        const p = (e.participants || []).find(q => q.alignment === which) || {};
-        return { id: x.id || p.id, score: x.score != null ? x.score : p.score,
-          names: [x.fullName, x.shortName, ((p.name || {}).fullName), ((p.name || {}).shortName)].filter(Boolean),
-          goals: (x.actions || []).filter(a => a.actionType === 'goal').flatMap(a => (a.actions || []).map(g => ({
-            team: x.id || p.id, min: ((g.timeLabel || {}).value || ''), og: /own/i.test(g.type), pen: /pen/i.test(g.type),
-            who: a.playerName || '' }))),
-          // red cards (and second yellows), for the game's ▾ details
-          cards: (x.actions || []).filter(a => a.actionType === 'card').flatMap(a => (a.actions || [])
-            .filter(c => /red|two yellow/i.test(c.type || '')).map(c => ({
-              team: x.id || p.id, min: ((c.timeLabel || {}).value || ''), who: a.playerName || '',
-              two: /two yellow/i.test(c.type || '') }))),
-          half: ((x.runningScores || {}).halftime != null ? x.runningScores.halftime : p.halftimeScore) };
-      };
-      const home = side('home'), away = side('away');
-      const mins = m => parseInt(m) + (parseInt((String(m).split('+')[1]) || 0) / 100);
-      return { id: e.id, start: Date.parse(e.startDateTime || (e.date || {}).iso), state,
-        detail: ht ? 'HT' : off ? label.replace(/^match\s+/i, '') : label, clock: label,
-        teams: [home, away].map(({ id, score, names }) => ({ id, score: score == null ? '' : String(score), names })),
-        goals: [...home.goals, ...away.goals].sort((a, b) => mins(a.min) - mins(b.min)),
-        cards: [...home.cards, ...away.cards].sort((a, b) => mins(a.min) - mins(b.min)),
-        half: home.half != null && away.half != null && state !== 'pre' ? [home.half, away.half] : null,
-        comp: ((e.tournament || {}).name || e.headToHeadDetailLabel || ''),
-        link: e.onwardJourneyLink ? 'https://www.bbc.co.uk' + e.onwardJourneyLink : '' };
-    }));
+const isoDay = ymd => ymd.slice(0, 4) + '-' + ymd.slice(4, 6) + '-' + ymd.slice(6);
+// urn: the BBC's name for what's wanted; from, to: YYYYMMDD, a month at most
+const bbcUrl = (urn, from, to) => bbcBase + '?selectedEndDate=' + isoDay(to) + '&selectedStartDate=' + isoDay(from) + '&todayDate=' +
+  isoDay(ymdOf(new Date())) + '&urn=' + encodeURIComponent('urn:bbc:sportsdata:football:' + urn);
+const bbcEvents = d => (d.eventGroups || []).flatMap(g => (g.secondaryGroups || []).flatMap(sg => sg.events || []));
+const bbcDay = ymd => scoreDay('bbc2|' + ymd, bbcUrl('tournament-collection:collated', ymd, ymd), d => bbcEvents(d).map(bbcEvent));
+// (3.34) one game from any of them
+function bbcEvent(e) {
+  const label = ((e.periodLabel || {}).value || (e.statusComment || {}).value || '').trim();
+  const off = /postpon|cancel|abandon|suspend/i.test(e.status + ' ' + label);
+  const state = off || e.status === 'PostEvent' ? 'post' : e.status === 'PreEvent' ? 'pre' : 'in';
+  const ht = state === 'in' && /^(HT|half.?time)$/i.test(label);
+  const side = which => {
+    const x = e[which] || {};
+    const p = (e.participants || []).find(q => q.alignment === which) || {};
+    return { id: x.id || p.id, score: x.score != null ? x.score : p.score,
+      names: [x.fullName, x.shortName, ((p.name || {}).fullName), ((p.name || {}).shortName)].filter(Boolean),
+      goals: (x.actions || []).filter(a => a.actionType === 'goal').flatMap(a => (a.actions || []).map(g => ({
+        team: x.id || p.id, min: ((g.timeLabel || {}).value || ''), og: /own/i.test(g.type), pen: /pen/i.test(g.type),
+        who: a.playerName || '' }))),
+      // red cards (and second yellows), for the game's ▾ details
+      cards: (x.actions || []).filter(a => a.actionType === 'card').flatMap(a => (a.actions || [])
+        .filter(c => /red|two yellow/i.test(c.type || '')).map(c => ({
+          team: x.id || p.id, min: ((c.timeLabel || {}).value || ''), who: a.playerName || '',
+          two: /two yellow/i.test(c.type || '') }))),
+      half: ((x.runningScores || {}).halftime != null ? x.runningScores.halftime : p.halftimeScore) };
+  };
+  const home = side('home'), away = side('away');
+  const mins = m => parseInt(m) + (parseInt((String(m).split('+')[1]) || 0) / 100);
+  return { id: e.id, start: Date.parse(e.startDateTime || (e.date || {}).iso), state,
+    detail: ht ? 'HT' : off ? label.replace(/^match\s+/i, '') : label, clock: label,
+    teams: [home, away].map(({ id, score, names }) => ({ id, score: score == null ? '' : String(score), names })),
+    goals: [...home.goals, ...away.goals].sort((a, b) => mins(a.min) - mins(b.min)),
+    cards: [...home.cards, ...away.cards].sort((a, b) => mins(a.min) - mins(b.min)),
+    half: home.half != null && away.half != null && state !== 'pre' ? [home.half, away.half] : null,
+    comp: ((e.tournament || {}).name || e.headToHeadDetailLabel || ''),
+    link: e.onwardJourneyLink ? 'https://www.bbc.co.uk' + e.onwardJourneyLink : '' };
 }
 // a game from the BBC, else ESPN (league from the fixture heading, or Celtic's competitions)
 async function findScore(home, away, start, days, leagues) {
@@ -5909,7 +5914,7 @@ const tableName = l => (tableComps.find(c => c[0] === l) || tableOthers.flatMap(
 const tableWait = {};
 // (3.03) the BBC's table for a tournament (its table page's own data, CORS *, ~1KB gzipped): rows in ESPN's shape, form from its
 // formGuide (oldest first: the last five kept) in t.form, so the board needs no scoreboard months
-const tableBbc = { 'sco.3': 'scottish-league-one', 'sco.4': 'scottish-league-two' };
+const tableBbc = { 'sco.3': 'scottish-league-one', 'sco.4': 'scottish-league-two', 'sco.w': 'scottish-womens-premier-league' };
 const tableBbcUrl = slug => 'https://web-cdn.api.bbci.co.uk/wc-poll-data/container/football-table?tournamentOrTeamUrn=' +
   encodeURIComponent('urn:bbc:sportsdata:football:tournament:' + slug);
 function tableFromBbc(league, d) {
@@ -5917,8 +5922,10 @@ function tableFromBbc(league, d) {
   if (!tn) return null;
   const now = new Date(), y = now.getFullYear() - (now.getMonth() < 6 ? 1 : 0);
   const form = {};
-  const groups = (tn.stages || []).flatMap(st => (st.rounds || []).map(rd => ({
-    name: (tn.stages.length > 1 ? st.name : '') || '',
+  // (3.34) once a league has split (SWPL 1: top six, bottom four) the table from before it is left out and the places run on
+  const all = tn.stages || [], split = all.filter(st => !/^regular season$/i.test(st.name || '')), stages = split.length > 1 ? split : all;
+  const groups = stages.flatMap(st => (st.rounds || []).map(rd => ({
+    name: (stages.length > 1 ? st.name : '') || '',
     rows: (rd.participants || []).map(x => {
       const id = 'bbc:' + (x.urn || x.name);
       form[id] = (x.formGuide || []).map(f => [f.value, '', '', '', 1, 0]).filter(f => /^[WDL]$/.test(f[0])).slice(-5);
@@ -5927,6 +5934,7 @@ function tableFromBbc(league, d) {
         d: String(x.draws ?? 0), l: String(x.losses ?? 0), gd: (gd > 0 ? '+' : '') + gd, pts: String(x.points ?? 0), note: x.rankStatus || '' };
     }).sort((a, b) => a.rank - b.rank)
   }))).filter(g => g.rows.length);
+  if (stages === split) groups.reduce((n, g) => { g.rows.forEach(r => { r.rank += n; }); return n + g.rows.length; }, 0);
   return { at: Date.now(), league, name: tn.name || '', season: y + '-' + String(y + 1).slice(2) + ' ' + (tn.name || ''), groups, form };
 }
 function tableGet(league) {
@@ -6262,7 +6270,7 @@ function tablePace(t, r) {
   return { ppg, left, len, end: Math.round(pts + ppg * left), pts, gp };
 }
 // a note -> zone: ko (straight through / Champions League), po (play-offs, other Europe), rp (relegation play-off), rl, out
-const tableZone = note => /^promotion$/i.test(note) ? 'ko' : /promotion play|championship play|european play|mls cup/i.test(note) ? 'po' :
+const tableZone = note => /^(promotion|championship round)$/i.test(note) ? 'ko' : /^relegation round$/i.test(note) ? 'rp' : /promotion play|championship play|european play|mls cup/i.test(note) ? 'po' :
   /round of 16|champions league/i.test(note) ? 'ko' : /play-?offs?.*seeded|knockout|europa|conference|qualif/i.test(note)
   ? (/relegation/i.test(note) ? 'rp' : 'po') : /relegation play/i.test(note) ? 'rp' : /relegat/i.test(note) ? 'rl' : /eliminat/i.test(note) ? 'out' : '';
 const tableCss = `
@@ -7394,6 +7402,77 @@ const calCss = `
       .calrow { padding:0 0 8px; border-bottom:1px solid var(--k-line); background:var(--k-on); }
       .calrow .calch { margin:0; }`;
 
+// (3.34) the pieces ⚽ Fixtures and the women's panel share: g as celticSched() gives it
+const agoWords = ms => { const m = Math.round(ms / 6e4); return m < 60 ? m + 'm' : m < 1440 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm'
+  : Math.floor(m / 1440) + 'd ' + Math.floor((m % 1440) / 60) + 'h'; };
+// a team's badge, or an empty space of its size
+function crestOrGap(name, league, big) {
+  const c = cfg.crests ? crestImg(name, league, big) : [];
+  if (c.length) return c[0];
+  const gap = document.createElement('span');
+  gap.className = 'nocrest';
+  return gap;
+}
+// the next game, or the one on now
+function celticCard(g) {
+  const live = g.state === 'in', w = celticWhen(g.start), ourSide = g.home || g.neutral, mins = g.start - Date.now();
+  const box = document.createElement('div');
+  box.className = 'next';
+  const name = (n, us) => { const t = document.createElement('div'); t.className = 'tm';
+    t.append(crestOrGap(us ? 'Celtic' : n, g.league, true), swapText(us ? 'Celtic' : n)); return t; };
+  box.innerHTML = `<div class="lbl${live ? ' live' : ''}">${live ? '● Live · ' + moreEsc(g.detail || g.clock) : 'Next game'}</div>` +
+    '<div class="teams"></div><div class="info"></div>';
+  const mid = document.createElement('div');
+  mid.className = 'mid' + (live ? '' : ' v');
+  mid.textContent = live ? (ourSide ? g.us + ' - ' + g.them : g.them + ' - ' + g.us) : 'v';
+  box.querySelector('.teams').append(name(g.opp, ourSide), mid, name(g.opp, !ourSide));
+  box.querySelector('.info').innerHTML = `<b>${moreEsc(g.comp)}</b>${celticRound(g) ? ' · ' + moreEsc(celticRound(g)) : ''}<br>${moreEsc(w.wd + ' ' + w.day + ' ' + w.mon)} · ${g.timeValid ? moreEsc(w.time) : 'time to be confirmed'}` +
+    (g.timeValid && w.uk ? ` <span class="uk">${moreEsc(w.uk)}</span>` : '') +
+    (!live && mins > 0 && g.timeValid ? ' · in ' + agoWords(mins) : '') + (g.venue ? '<br>' + moreEsc(g.venue) : '');
+  return box;
+}
+// W D L of the last five
+function celticForm(done) {
+  const f = document.createElement('div');
+  f.className = 'form';
+  f.append('Last ' + done.length + ':');
+  done.forEach(g => { const r = document.createElement('span'); const x = celticWdl(g); r.className = 'r ' + x; r.textContent = x;
+    if (!spoilOn()) r.title = (g.home ? 'Celtic ' + g.us + '-' + g.them + ' ' + swapText(g.opp) : swapText(g.opp) + ' ' + g.them + '-' + g.us + ' Celtic');
+    f.append(r); });
+  return f;
+}
+// a line in a list of games: the day, the opponent (H) / (A), the competition, then the kick-off or the score (Celtic's goals first)
+function celticLine(g) {
+  const w = celticWhen(g.start);
+  const row = document.createElement('div');
+  row.className = 'g' + (g.state === 'in' ? ' on' : '');
+  row.innerHTML = `<div class="dt">${moreEsc(w.wd)}<b>${moreEsc(w.day)}</b></div><div class="who"></div><div class="sc"></div>`;
+  const who = row.querySelector('.who'), sc = row.querySelector('.sc');
+  who.append(crestOrGap(g.opp, g.league, false), swapText(g.opp));
+  const ha = document.createElement('span');
+  ha.className = 'ha';
+  ha.textContent = g.neutral ? '(N)' : g.home ? '(H)' : '(A)';
+  const cp = document.createElement('span');
+  cp.className = 'cp';
+  cp.textContent = g.comp + (celticRound(g) ? ' · ' + celticRound(g) : '');
+  who.append(ha, cp);
+  if (g.state === 'pre') sc.innerHTML = /postpon|cancel|delay/i.test(g.detail) ? '<span class="r ko">P-P</span>'
+    : `<span class="r ko">${g.timeValid ? moreEsc(w.time) : 'TBC'}</span>` + (g.timeValid && w.uk ? `<span class="uk">${moreEsc(w.uk)}</span>` : '');
+  else {
+    const x = celticWdl(g.state === 'in' ? Object.assign({}, g, { won: false, lost: false }) : g);   // live: how it stands now
+    sc.innerHTML = `<span class="r ${x}">${moreEsc(g.us + '-' + g.them)}</span>` +
+      `<span class="in">${g.state === 'in' ? '<i class="dot">●</i> ' + moreEsc(g.detail || g.clock) : /AET|Pen/i.test(g.detail) ? moreEsc(g.detail) : ''}</span>`;
+  }
+  return row;
+}
+// the month over its games
+function celticMonth(name) {
+  const h = document.createElement('div');
+  h.className = 'mon';
+  h.textContent = name;
+  return h;
+}
+
 // ☰ "⚽ Fixtures": next game, form, fixtures and results
 function openCeltic() {
   let timer;
@@ -7423,13 +7502,6 @@ function openCeltic() {
   }, true);
   const st = load('kdsCelticPick', { tab: 'fx', comp: '' });
   let fx = null, res = null, refs = null;
-  const crestOf = (name, league, big) => {
-    const c = cfg.crests ? crestImg(name, league, big) : [];
-    if (c.length) return c[0];
-    const gap = document.createElement('span');
-    gap.className = 'nocrest';
-    return gap;
-  };
   // every game once (the one on now can be in either list), newest reply first
   const games = () => {
     const seen = {};
@@ -7438,8 +7510,6 @@ function openCeltic() {
     });
     return Object.values(seen);
   };
-  const ago = ms => { const m = Math.round(ms / 6e4); return m < 60 ? m + 'm' : m < 1440 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm'
-    : Math.floor(m / 1440) + 'd ' + Math.floor((m % 1440) / 60) + 'h'; };
   const drawTop = () => {
     const all = games();
     const top = q('.top');
@@ -7448,22 +7518,7 @@ function openCeltic() {
     const live = all.filter(g => g.state === 'in').sort((a, b) => a.start - b.start)[0];
     const next = live || all.filter(g => g.state === 'pre' && g.start > Date.now() - 3 * 36e5).sort((a, b) => a.start - b.start)[0];
     if (next) {
-      const box = document.createElement('div');
-      box.className = 'next';
-      const w = celticWhen(next.start);
-      const ourSide = next.home || next.neutral;
-      const name = (n, us) => { const t = document.createElement('div'); t.className = 'tm';
-        t.append(crestOf(us ? 'Celtic' : n, next.league, true), swapText(us ? 'Celtic' : n)); return t; };
-      const mins = next.start - Date.now();
-      box.innerHTML = `<div class="lbl${live ? ' live' : ''}">${live ? '● Live · ' + moreEsc(next.detail || next.clock) : 'Next game'}</div>` +
-        '<div class="teams"></div><div class="info"></div>';
-      const mid = document.createElement('div');
-      mid.className = 'mid' + (live ? '' : ' v');
-      mid.textContent = live ? (ourSide ? next.us + ' - ' + next.them : next.them + ' - ' + next.us) : 'v';
-      box.querySelector('.teams').append(name(next.opp, ourSide), mid, name(next.opp, !ourSide));
-      box.querySelector('.info').innerHTML = `<b>${moreEsc(next.comp)}</b>${celticRound(next) ? ' · ' + moreEsc(celticRound(next)) : ''}<br>${moreEsc(w.wd + ' ' + w.day + ' ' + w.mon)}${next.timeValid ? ' · ' + moreEsc(w.time) : ''}` +
-        (next.timeValid && w.uk ? ` <span class="uk">${moreEsc(w.uk)}</span>` : '') +
-        (!live && mins > 0 ? ' · in ' + ago(mins) : '') + (next.venue ? '<br>' + moreEsc(next.venue) : '');
+      const box = celticCard(next), ourSide = next.home || next.neutral;
       // (2.60) the TV channel, from the forum's pre-match thread
       const tv = tvFor(next.id);
       if (tv) {
@@ -7513,15 +7568,7 @@ function openCeltic() {
       top.append(box);
     }
     const done = all.filter(g => g.state === 'post').sort((a, b) => a.start - b.start).slice(-5);
-    if (done.length) {
-      const f = document.createElement('div');
-      f.className = 'form';
-      f.append('Last ' + done.length + ':');
-      done.forEach(g => { const r = document.createElement('span'); const x = celticWdl(g); r.className = 'r ' + x; r.textContent = x;
-        r.title = (g.home ? 'Celtic ' + g.us + '-' + g.them + ' ' + swapText(g.opp) : swapText(g.opp) + ' ' + g.them + '-' + g.us + ' Celtic');
-        f.append(r); });
-      top.append(f);
-    }
+    if (done.length) top.append(celticForm(done));
     const rec = cfg.predict && predRecord();
     if (rec) { const pr = document.createElement('div'); pr.className = 'form pr'; pr.textContent = rec; top.append(pr); }
   };
@@ -7747,26 +7794,12 @@ function openCeltic() {
     }
     let month = '';
     list.forEach(g => {
-      const w = celticWhen(g.start);
-      if (w.month !== month) { month = w.month; const h = document.createElement('div'); h.className = 'mon'; h.textContent = month; body.append(h); }
-      const row = document.createElement('div');
-      row.className = 'g' + (g.state === 'in' ? ' on' : '');
-      row.innerHTML = `<div class="dt">${moreEsc(w.wd)}<b>${moreEsc(w.day)}</b></div><div class="who"></div><div class="sc"></div>`;
-      const who = row.querySelector('.who');
-      who.append(crestOf(g.opp, g.league, false), swapText(g.opp));
-      const ha = document.createElement('span');
-      ha.className = 'ha';
-      ha.textContent = g.neutral ? '(N)' : g.home ? '(H)' : '(A)';
-      const cp = document.createElement('span');
-      cp.className = 'cp';
-      cp.textContent = g.comp + (celticRound(g) ? ' · ' + celticRound(g) : '');
-      who.append(ha, cp);
+      const m = celticWhen(g.start).month;
+      if (m !== month) body.append(celticMonth(month = m));
+      const row = celticLine(g), sc = row.querySelector('.sc');
       const tv = g.state === 'pre' && tvFor(g.id);   // (2.60)
-      if (tv) cp.insertAdjacentHTML('beforeend', ' · ' + tvIcon.replace('margin-right:4px', 'margin-right:2px').replace(/13/g, '11') + moreEsc(tv.ch));
-      const sc = row.querySelector('.sc');
+      if (tv) row.querySelector('.cp').insertAdjacentHTML('beforeend', ' · ' + tvIcon.replace('margin-right:4px', 'margin-right:2px').replace(/13/g, '11') + moreEsc(tv.ch));
       if (g.state === 'pre') {
-        sc.innerHTML = /postpon|cancel|delay/i.test(g.detail) ? '<span class="r ko">P-P</span>'
-          : `<span class="r ko">${g.timeValid ? moreEsc(w.time) : 'TBC'}</span>` + (g.timeValid && w.uk ? `<span class="uk">${moreEsc(w.uk)}</span>` : '');
         if (cfg.predict) sc.insertAdjacentHTML('beforeend', predShort(g.id));
         if (toCome.includes(g)) {
           row.classList.add('tap');
@@ -7783,10 +7816,6 @@ function openCeltic() {
           };
         }
       } else {
-        const x = celticWdl(g.state === 'in' ? Object.assign({}, g, { won: false, lost: false }) : g);   // live: how it stands now
-        // Celtic's goals first, as the forum writes "won 3-1"
-        sc.innerHTML = `<span class="r ${x}">${moreEsc(g.us + '-' + g.them)}</span>` +
-          `<span class="in">${g.state === 'in' ? '<i class="dot">●</i> ' + moreEsc(g.detail || g.clock) : /AET|Pen/i.test(g.detail) ? moreEsc(g.detail) : ''}</span>`;
         if (/pen/i.test(g.detail) && g.note) row.title = g.note;
         if (cfg.predict) { if (g.state === 'post') predSettle(g.id, g.us, g.them); sc.insertAdjacentHTML('beforeend', predShort(g.id)); }
       }
@@ -10387,13 +10416,15 @@ function gameDetails(box, found, looked) {
     const gl = make('div', 'gl');
     lines.forEach((list, i) => {
       const c = make('div', i ? 'r' : 'l');
+      if (found.heads) c.append(make('b', '', swapText(ev.teams[i ? a : h].names[0] || '')));
       list.forEach(t => c.append(make('div', '', t)));
       gl.append(c);
     });
     box.append(gl);
   } else {
     box.append(make('div', 'none', ev.state === 'pre' ? 'Not kicked off yet.' :
-      /postpon|cancel|abandon/i.test(ev.detail) ? ev.detail : 'No goals yet.'));
+      /postpon|cancel|abandon/i.test(ev.detail) ? ev.detail : +ev.teams[h].score + +ev.teams[a].score > 0 ? 'The scorers aren\'t listed.' :
+      ev.state === 'post' ? 'No goals.' : 'No goals yet.'));
   }
   if (ev.link) {
     const l = make('a', 'bbc', 'Match page on BBC Sport ›');
@@ -11461,15 +11492,19 @@ function playerThreadLink(box, name, cls) {
   if (!known) playerThreadFind(name).then(t => { if (t) show(t); });
   return a;
 }
-async function playerThread() {
-  if (!cfg.playerThreads || !threadId) return;
-  const heading = document.querySelector('h2.topic-title');
-  if (!heading) return;
+// the title bar of a thread in the Celtic forum and its words; nothing for match, pre-match and man of the match threads
+function celticThread() {
+  const heading = threadId && document.querySelector('h2.topic-title');
+  if (!heading) return null;
   const crumbs = [...document.querySelectorAll('.crumb[data-forum-id]')].map(c => c.dataset.forumId);
-  if (crumbs.length && !crumbs.includes('5')) return;
+  if (crumbs.length && !crumbs.includes('5')) return null;
   const title = heading.getAttribute('data-kds-title') || heading.textContent;
-  if (motmTitle.test(title) || matchTitle.test(asMatch(title)) || /pre-?match/i.test(title)) return;
-  if (!playerHead(title)) return;
+  return motmTitle.test(title) || matchTitle.test(asMatch(title)) || /pre-?match/i.test(title) ? null : { heading, title };
+}
+async function playerThread() {
+  const here = cfg.playerThreads && celticThread();
+  if (!here || !playerHead(here.title)) return;
+  const { heading, title } = here;
   const { res, lists } = await celticSeason();
   const all = lists.flatMap(t => t.players || []);
   const me = playerFor(title, all);
@@ -11505,6 +11540,232 @@ async function playerThread() {
   playerPic(root.querySelector('.pic'), me.name);
   root.querySelector('.c').onclick = () => openPlayer(me.id, me.name);
   (heading.closest('h1, h2, h3, h4') || heading).after(host);
+}
+
+// ---------- The women's team panel (3.34) ----------
+// Their thread in the Celtic forum gets kds-women under its title: the next game or the live score, the last five and the place in SWPL 1,
+// then Fixtures / Results / Table a tap away (shut again on the next page, so the posts aren't pushed down). The title bar folds it
+// to one line (kdsSportFold.women). Setting womenPanel. Not in Office.
+// All from the BBC (ESPN has no Scottish women's football): the games a month at a time, more is refused, July to June, kept in localStorage
+// kdsWomen {y, m: {'202608': {at, g: [as celticSched() has them, ev for the ▾ details]}}}, a finished month for good; the table by
+// tableGet('sco.w'). Months with no games answer too. No line-ups or scorers for Scottish Cup games.
+// The BBC leaves out the League Cup (the Sky Sports Cup): Celtic's games by hand, by the season's first year. Add each season's:
+// [kick-off, round, at home, opponent, Celtic's goals, theirs, Celtic's scorers, theirs] (scores: swpl.uk; scorers: Wikipedia, 25 Dec 2026)
+const womenCup = { 2026: [['2026-09-13T12:00Z', '2nd Round', 1, 'Spartans', 1, 0, ["Howe 36'"], []],
+  ['2026-11-01T13:00Z', 'Quarter-final', 0, 'Glasgow City', 0, 2, [], ["Whelan 7'", "Gray 87'"]]] };
+const womenSt = { tab: '', all: false, open: new Set(), t: null, err: 0, was: '' };   // err: when the BBC last didn't answer
+let womenMem = null, womenBusy = false;
+// a game that's off, one long past its kick-off with no result given
+const womenOff = g => /postpon/i.test(g.detail), womenLate = g => g.state === 'pre' && Date.now() - g.start > (g.timeValid ? 4 : 16) * 36e5;
+function womenThread() {
+  const here = cfg.womenPanel && current !== 'Office' && celticThread();
+  return here && (threadId === 't138205' || /\bceltic (fc )?wom[ae]n|\bwom[ae]n['’]?s?['’]? team\b|\bghirls\b|\bSWPL\b/i.test(here.title)) ? here.heading : null;
+}
+// a BBC game in celticSched()'s shape (no time given yet: ten in the morning UTC, the same date from Hawaii to New Zealand)
+function womenGame(e) {
+  const ev = bbcEvent(e), sides = ['home', 'away'], at = f => sides.findIndex(k => f(e[k] || {}));
+  const i = [at(x => /:celtic-women$/.test(x.urn || '')), at(x => /^celtic\b/i.test(x.fullName || ''))].find(n => n >= 0);
+  if (i === undefined) return null;
+  const us = ev.teams[i], them = ev.teams[1 - i], pens = sides.map(k => ((e[k] || {}).runningScores || {}).penaltyShootout);
+  const timeValid = (e.time || {}).timeCertainty !== false && /T\d/.test(e.startDateTime || '');
+  const off = /postpon|cancel|abandon|suspend/i.test(e.status + ' ' + ev.detail), blank = us.score === '' || them.score === '';
+  const comp = ev.comp.replace(/^SWF /, '').replace(/^(UEFA )?Women's Champions/, 'Champions');
+  const round = ((e.stage || {}).name || '').replace(/^(Quarter|Semi)-finals$/, '$1-final');
+  return { id: ev.id, league: 'sco.w', start: timeValid ? ev.start : Date.parse((e.date || {}).isoDate + 'T10:00Z'), timeValid, comp, round,
+    // the Scottish Cup's last two rounds are at Hampden
+    home: i === 0, neutral: /scottish cup/i.test(comp) && /^(semi-)?final$/i.test(round), opp: them.names[0] || '', us: us.score, them: them.score,
+    won: e.winner === sides[i], lost: e.winner === sides[1 - i], state: off || (blank && ev.state === 'post') ? 'pre' : ev.state,
+    detail: off ? 'Postponed' : pens[i] != null && pens[1 - i] != null ? 'Pens ' + pens[i] + '-' + pens[1 - i] : ev.detail, clock: ev.clock,
+    ev: { state: ev.state, detail: ev.detail, clock: ev.clock, half: ev.half, link: ev.link, goals: ev.goals, cards: ev.cards,
+      teams: ev.teams.map(t => ({ id: t.id, score: t.score, names: t.names.slice(0, 1) })) } };
+}
+const womenCupGames = y => (womenCup[y] || []).map(([at, round, home, opp, us, them, ours, theirs], n) => {
+  const teams = [{ id: 'us', score: String(us), names: ['Celtic'] }, { id: 'them', score: String(them), names: [opp] }], comp = 'League Cup';
+  const goals = (team, list) => list.map(x => ({ team, who: x.replace(/ \S+$/, ''), min: x.split(' ').pop() }));
+  return { id: 'cup' + y + n, league: 'sco.w', start: Date.parse(at), timeValid: true, comp, round, home: !!home, neutral: false, opp, us: String(us),
+    them: String(them), won: us > them, lost: us < them, state: 'post', detail: 'FT', clock: 'FT',
+    ev: { state: 'post', detail: 'FT', goals: [...goals('us', ours), ...goals('them', theirs)], cards: [], teams: home ? teams : teams.reverse() } };
+});
+// the season's games, oldest first, each once (a moved game can be in two months: the newer reply's); a cup game by hand only if the
+// BBC has none that day
+function womenGames(all) {
+  const by = {};
+  Object.values(all.m).sort((a, b) => a.at - b.at).forEach(k => k.g.forEach(g => { by[g.id] = g; }));
+  const list = Object.values(by), days = new Set(list.map(g => calYmd(g.start)));
+  // nothing from the BBC: the cup games on their own would look like the whole season
+  return !list.length ? [] : [...list, ...womenCupGames(all.y).filter(g => !days.has(calYmd(g.start)))].sort((a, b) => a.start - b.start);
+}
+// asked again: every minute while a game's on or about to start, every half hour on its day, this month every 3 hours, any other month
+// once a day; never once it's been read a few days after its end
+const womenHot = g => g.state !== 'post' && g.timeValid && !womenOff(g) && g.start - Date.now() < 15 * 6e4 && Date.now() - g.start < 4 * 36e5;
+function womenStale(ym, k) {
+  if (!k) return true;
+  const now = Date.now(), age = (now - k.at) / 6e4, y = +ym.slice(0, 4), m = +ym.slice(4), end = Date.UTC(y, m, 1);
+  if (k.at > end + (k.g.some(g => g.state !== 'post') ? 30 : 3) * 864e5) return false;
+  return age > (k.g.some(womenHot) ? .8 : k.g.some(g => g.state === 'pre' && Math.abs(g.start - now) < 864e5) ? 30 : now >= Date.UTC(y, m - 1, 1) && now < end ? 180 : 1440);
+}
+const womenYear = () => { const d = new Date(); return d.getFullYear() - (d.getMonth() < 6 ? 1 : 0); };
+const womenKept = () => { const y = womenYear(), k = load('kdsWomen', null) || womenMem; return k && k.y === y && k.m ? k : { y, m: {} }; };
+async function womenLoad() {
+  const y = womenYear(), months = Array.from({ length: 12 }, (_, i) => (i < 6 ? y : y + 1) + String((i + 6) % 12 + 1).padStart(2, '0'));
+  const kept = womenKept(), want = months.filter(ym => womenStale(ym, kept.m[ym]));
+  if (!want.length) return kept;
+  const got = await Promise.all(want.map(ym => fetch(bbcUrl('team:celtic-women', ym + '01', ym + new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(4), 0)).getUTCDate()))
+    .then(r => r.ok ? r.json() : null).then(d => d && d.eventGroups ? bbcEvents(d).map(womenGame).filter(Boolean) : null).catch(() => null)));
+  // read again: another tab may have been at it
+  const all = womenKept();
+  want.forEach((ym, i) => { if (got[i]) all.m[ym] = { at: Date.now(), g: got[i] }; });
+  if (got.some(g => !g)) womenSt.err = Date.now();
+  womenMem = all;
+  if (got.some(Boolean)) try { save('kdsWomen', all); } catch (e) { /* full: kept for this page only */ }
+  return all;
+}
+function womenHost(heading) {
+  const host = document.createElement('kds-women');
+  boardPaint(host);
+  host.style.display = 'block';
+  const root = host.attachShadow({ mode: 'open' }), scores = '.next .mid:not(.v), .form .r, .g .sc .r:not(.ko)';
+  root.innerHTML = fade(`<style>
+    .wb { margin:8px 0 10px; max-width:720px; box-sizing:border-box; border:3px solid var(--k-acc); border-radius:var(--k-rad); overflow:hidden;
+      background:var(--k-bg); font-family:sans-serif; color:var(--k-strong); -webkit-text-fill-color:currentColor; text-align:left; }
+    .hoops { height:8px; background:repeating-linear-gradient(90deg, var(--k-hoopA) 0 24px, var(--k-hoopB) 24px 48px); }
+    button { font-family:sans-serif; cursor:pointer; }
+    .hd { display:flex; align-items:center; gap:10px; width:100%; padding:9px 12px; background:none; border:0; text-align:left; }
+    .hd b { flex:none; font:bold 13px sans-serif; letter-spacing:2px; text-transform:uppercase; color:var(--k-hi); -webkit-text-fill-color:var(--k-hi); }
+    .hd .s { flex:1; min-width:0; text-align:right; font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--k-soft); -webkit-text-fill-color:var(--k-soft); }
+    .hd .s.live { font-weight:bold; color:var(--k-live); -webkit-text-fill-color:var(--k-live); }
+    .hd i { flex:none; font-style:normal; font-size:12px; color:var(--k-muted); -webkit-text-fill-color:var(--k-muted); }
+    .shut .inner { display:none; }
+    .msg { padding:14px 10px; text-align:center; font-size:12px; color:var(--k-muted); -webkit-text-fill-color:var(--k-muted); }
+    ${celticCss}
+    ${tableCss}
+    .next { margin:0 10px; }
+    .ln { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:4px 10px; margin:8px 12px 0; font-size:12px;
+      color:var(--k-soft); -webkit-text-fill-color:var(--k-soft); }
+    .ln:empty { display:none; }
+    .ln .form { margin:0 0 0 auto; }
+    .tabs { margin-top:4px; }
+    .tabs button:not(.on) { border-bottom-color:transparent; }
+    .body { padding:0 10px 12px; }
+    .body:empty { display:none; }
+    .wb:not(.open) .tabs { border-bottom:0; }
+    .g.tap { cursor:pointer; }
+    .g.open { background:var(--k-on); border-bottom-color:transparent; }
+    .g .sc .ar { display:inline-block; width:14px; text-align:right; font-size:10px; color:var(--k-muted); -webkit-text-fill-color:var(--k-muted); }
+    .more { padding:6px 10px 8px; font-size:12px; line-height:1.5; background:var(--k-on); color:var(--k-body); -webkit-text-fill-color:var(--k-body);
+      border-bottom:1px solid var(--k-line); }
+    .more .mh, .more .none { color:var(--k-muted); -webkit-text-fill-color:var(--k-muted); font-size:11px; }
+    .more .gl { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:0 10px; margin-top:2px; }
+    .more .gl .r { display:block; padding:0; min-width:0; height:auto; line-height:inherit; font:inherit; color:inherit; -webkit-text-fill-color:inherit; text-align:right; }
+    .more a.bbc { display:inline-block; margin-top:4px; font-size:11px; color:var(--k-hi); -webkit-text-fill-color:var(--k-hi); }
+    .next .more { margin-top:6px; padding:0; background:none; border:0; }
+    .next .more .mh { display:none; }
+    .next .more .gl .r { text-align:center; }
+    @media (max-width:345px) { .tbl .fo { display:none; } }
+    .body .tless, .msg button { display:block; margin:8px auto 0; background:none; border:0; padding:4px 10px; text-decoration:underline; font-size:12px;
+      color:var(--k-hi); -webkit-text-fill-color:var(--k-hi); }
+    ${spoilOn() ? scores + ' { ' + spoilMask + ' } .next .more { display:none; }' : ''}
+  </style><div class="wb"><div class="hoops"></div>
+    <button class="hd" type="button"><b>Celtic Women</b><span class="s"></span><i></i></button>
+    <div class="inner"><div class="top"><div class="msg">Loading…</div></div><div class="ln"></div>
+      <div class="tabs">${[['fx', 'Fixtures'], ['res', 'Results'], ['tb', 'Table']].map(([k, w]) => `<button type="button" data-t="${k}">${w}</button>`).join('')}</div>
+      <div class="body"></div></div></div>`);
+  root.querySelector('.hd').onclick = () => { sportFold('women', !sportFold('women')); womenDraw(); };
+  root.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { womenSt.tab = womenSt.tab === b.dataset.t ? '' : b.dataset.t; womenSt.all = false; womenBody(); });
+  if (spoilOn()) root.addEventListener('click', e => { if (e.target.closest(scores)) { e.preventDefault(); e.stopPropagation(); spoilAsk(); } }, true);
+  (heading.closest('h1, h2, h3, h4') || heading).after(host);
+  return host;
+}
+function womenDraw() {
+  const host = document.querySelector('kds-women');
+  if (!host) return;
+  const q = x => host.shadowRoot.querySelector(x), all = womenKept(), games = womenGames(all), spoil = spoilOn(), shut = !!sportFold('women');
+  const next = games.find(g => g.state === 'in') || games.find(g => g.state === 'pre' && !womenOff(g) && !womenLate(g)), live = next && next.state === 'in';
+  const done = games.filter(g => g.state === 'post'), t = womenSt.t;
+  q('.wb').classList.toggle('shut', shut);
+  // the title bar: folded, the next game in a few words
+  const s = q('.hd .s'), w = next && celticWhen(next.start);
+  q('.hd i').textContent = shut ? '▸' : '▾';
+  s.className = 's' + (live ? ' live' : '');
+  s.textContent = !shut || !next ? '' : live ? '● ' + (spoil ? 'LIVE' : next.us + '-' + next.them + ' ' + (next.detail || next.clock))
+    : `${teamShort(next.opp)} (${next.neutral ? 'N' : next.home ? 'H' : 'A'}) · ${w.wd} ${w.day} ${w.mon}`;
+  // the next game, with the scorers so far while it's on
+  const top = q('.top');
+  top.textContent = '';
+  if (next) {
+    const card = celticCard(next);
+    if (live) {
+      const d = document.createElement('div'), left = next.neutral && !next.home ? 1 : 0;
+      d.className = 'more';
+      gameDetails(d, { ev: next.ev, h: left, a: 1 - left }, true);
+      card.append(d);
+    } else if (next.timeValid && next.start < Date.now()) card.querySelector('.info').append(' · no score yet');
+    top.append(card);
+  } else if (!Object.keys(all.m).length || (womenSt.err && !games.length)) {
+    top.innerHTML = '<div class="msg">' + (womenSt.err ? 'The games couldn\'t be loaded from the BBC.<button type="button">Try again</button>' : 'Loading…') + '</div>';
+    if (womenSt.err) top.querySelector('button').onclick = () => { womenSt.err = 0; womenDraw(); womenPanel(); };
+  } else top.innerHTML = '<div class="msg">No games to come yet.</div>';
+  // the place in the league (once this season's under way) and the last five
+  const ln = q('.ln'), me = t && t.groups.map(g => celticRow(g.rows)).find(Boolean);
+  ln.textContent = '';
+  if (me && !spoil && done.some(g => /^SWPL/.test(g.comp))) { const p = document.createElement('span'); p.textContent = ordinal(me.rank) + ' in ' + (t.name || 'the league') + ' · ' + me.pts + ' pts'; ln.append(p); }
+  if (done.length) ln.append(celticForm(done.slice(-5)));
+  womenBody();
+}
+// the list or table that's open
+function womenBody() {
+  const root = document.querySelector('kds-women').shadowRoot, q = x => root.querySelector(x), all = womenKept(), games = womenGames(all);
+  const { tab, t } = womenSt;
+  q('.wb').classList.toggle('open', !!tab);
+  root.querySelectorAll('.tabs button').forEach(b => { const on = b.dataset.t === tab; b.classList.toggle('on', on); b.textContent = b.textContent.replace(/ [▾▴]$/, '') + (on ? ' ▴' : ' ▾'); });
+  const body = q('.body'), note = words => { const d = document.createElement('div'); d.className = 'src'; d.textContent = words; body.append(d); };
+  body.textContent = '';
+  if (!tab) return;
+  if (tab === 'tb') {
+    if (!t) { body.innerHTML = '<div class="msg">' + (womenSt.err ? 'The table couldn\'t be loaded from the BBC.' : 'Loading…') + '</div>'; return; }
+    body.append(tableEl(t, [], false, null, t.form));
+    return note('BBC Sport');
+  }
+  const list = tab === 'fx' ? games.filter(g => g.state !== 'post' && !womenLate(g)) : games.filter(g => g.state === 'post' || womenLate(g)).reverse();
+  if (!list.length) body.innerHTML = `<div class="msg">${!games.length && womenSt.err ? 'The games couldn\'t be loaded from the BBC.' : tab === 'fx' ? 'No games to come yet.' : 'No results yet this season.'}</div>`;
+  let month = '';
+  list.slice(0, womenSt.all || list.length < 9 ? 99 : 6).forEach(g => {
+    const m = celticWhen(g.start).month, row = celticLine(g);
+    if (m !== month) body.append(celticMonth(month = m));
+    body.append(row);
+    if (g.state === 'pre') { if (womenLate(g) && !womenOff(g)) row.querySelector('.sc').innerHTML = '<span class="r ko">–</span><span class="in">no result yet</span>'; return; }
+    if (spoilOn()) return;
+    // tap: who scored
+    const open = womenSt.open.has(g.id);
+    row.classList.add('tap');
+    row.classList.toggle('open', open);
+    row.querySelector('.sc .r').insertAdjacentHTML('afterend', `<span class="ar">${open ? '▴' : '▾'}</span>`);
+    row.onclick = () => { if (open) womenSt.open.delete(g.id); else womenSt.open.add(g.id); womenBody(); };
+    if (open) { const d = document.createElement('div'); d.className = 'more'; gameDetails(d, { ev: g.ev, h: 0, a: 1, heads: true }, true); body.append(d); }
+  });
+  if (list.length > 8) {
+    const b = document.createElement('button');
+    b.className = 'tless';
+    b.textContent = womenSt.all ? 'Show less ▴' : 'All ' + list.length + (tab === 'fx' ? ' games' : ' results') + ' ▾';
+    b.onclick = () => { womenSt.all = !womenSt.all; womenBody(); };
+    body.append(b);
+  }
+  note('BBC Sport' + (!womenCup[all.y] ? ' · no League Cup games in its list' : tab === 'res' ? ' · League Cup results added by hand' : ''));
+}
+// drawn from what's kept, then again when something has changed; every minute (the start list), each part asked only when it's due.
+// The BBC not answering: again after five minutes, or a minute while a game's on
+async function womenPanel() {
+  const heading = womenThread();
+  if (!heading || womenBusy) return;
+  if (!document.querySelector('kds-women')) { womenHost(heading); womenDraw(); }
+  if (Date.now() - womenSt.err < 5 * 6e4 && !womenGames(womenKept()).some(womenHot)) return;
+  womenBusy = true;
+  womenSt.err = 0;
+  const [all, t] = await Promise.all([womenLoad(), tableGet('sco.w')]).finally(() => { womenBusy = false; });
+  if (t) womenSt.t = t; else womenSt.err = Date.now();
+  const games = womenGames(all), next = games.find(g => g.state === 'pre' && g.start > Date.now());
+  const now = JSON.stringify([games, (womenSt.t || {}).at, !womenSt.err, next && agoWords(next.start - Date.now())]);
+  if (now !== womenSt.was) { womenSt.was = now; womenDraw(); }
 }
 
 // ---------- ☘️ Players (2.70) ----------
@@ -16493,7 +16754,7 @@ function openSettings() {
       ${settingsThemeCss}
     </style>
     <div class="back"><div class="panel">
-      <div class="head"><b>Settings</b><span>Version 3.33</span></div>
+      <div class="head"><b>Settings</b><span>Version 3.34</span></div>
       <div class="sfind"><input type="text" id="sfind" placeholder="Search settings" autocomplete="off" enterkeyhint="search"><div id="sfindNote" class="note"></div></div>
       <details open><summary>Words</summary>
         <label>Word filter (one per line: word = new word)</label>
@@ -16537,6 +16798,7 @@ function openSettings() {
         <label class="check"><input type="checkbox" id="quoteBit"> Select words in a post to quote just them in Fast Reply</label>
         <label class="check"><input type="checkbox" id="multiQuote"> Quote several posts at once: a + button beside Quote, then "Put in reply"</label>
         <label class="check"><input type="checkbox" id="playerThreads"> Player threads: his picture and this season's numbers under the title</label>
+        <label class="check"><input type="checkbox" id="womenPanel"> Women's team thread: their fixtures, results and league table under the title</label>
         <label class="check"><input type="checkbox" id="motm"> Man of the match: pick my three in MOTM threads (and after full time), with this game's vote count</label>
         <label class="check"><input type="checkbox" id="fabScore"> Countdown to Celtic's next game, then the live score, beside the ☰ button</label>
         <label class="check"><input type="checkbox" id="viewer"> Tap a picture in a post to see it full screen (pinch to zoom, swipe for the next)</label>
@@ -16694,7 +16956,7 @@ function openSettings() {
   })();
   const fields = ['swaps', 'highlights', 'board', 'banner', 'bannerShow', 'night', 'nightFrom', 'nightTo', 'koZone', 'dimLevel', 'nightWarmLevel', 'quoteLines'];
   const ticks = ['noSigs', 'noAvatars', 'tapMedia',
-    'noTapatalk', 'hideMarkRead', 'hideMarkForums', 'hideTopBar', 'oldReactions', 'markMine', 'quoteAlert', 'lastRead', 'collapseLong', 'foldQuotes', 'fixtures', 'crests', 'koHideUk', 'sportPanels', 'goalCeltic', 'goalPicks', 'goalBuzz', 'goalLineups', 'topicScores', 'rangersWatch', 'drafts', 'mentions', 'goalMarkers', 'quoteBit', 'multiQuote', 'predict', 'motm', 'playerThreads', 'fabScore', 'viewer', 'playerCards', 'swipePages', 'tvChannel', 'livePosts', 'catchUp', 'dimPics', 'bookmarksNew', 'unreadJump', 'ignoreThreads', 'peek', 'playerLinks', 'forumSwitch', 'watchThreads', 'ratings', 'replyPreview', 'nightWarm', 'nightWarmOwn'];
+    'noTapatalk', 'hideMarkRead', 'hideMarkForums', 'hideTopBar', 'oldReactions', 'markMine', 'quoteAlert', 'lastRead', 'collapseLong', 'foldQuotes', 'fixtures', 'crests', 'koHideUk', 'sportPanels', 'goalCeltic', 'goalPicks', 'goalBuzz', 'goalLineups', 'topicScores', 'rangersWatch', 'drafts', 'mentions', 'goalMarkers', 'quoteBit', 'multiQuote', 'predict', 'motm', 'playerThreads', 'womenPanel', 'fabScore', 'viewer', 'playerCards', 'swipePages', 'tvChannel', 'livePosts', 'catchUp', 'dimPics', 'bookmarksNew', 'unreadJump', 'ignoreThreads', 'peek', 'playerLinks', 'forumSwitch', 'watchThreads', 'ratings', 'replyPreview', 'nightWarm', 'nightWarmOwn'];
   [['', 'Off'], ...names.filter(n => n !== 'Original').map(n => [n, n])].forEach(([value, words]) => {
     const o = document.createElement('option');
     o.value = value;
@@ -18687,7 +18949,7 @@ function posterInk(roots, all) {
 
 function apply() {
   const t = themes[current];
-  document.querySelectorAll('kds-score, kds-table, kds-celtic').forEach(boardPaint);
+  document.querySelectorAll('kds-score, kds-table, kds-celtic, kds-women').forEach(boardPaint);
   style.textContent = t ? `
     html, body { background:${t[0]} !important; }
     body { padding-left:14px !important; padding-right:14px !important; }
@@ -18877,6 +19139,11 @@ multiButtons();
 multiBar();
 motmThread();
 playerThread();
+if (womenThread()) {
+  womenPanel();
+  setInterval(() => { if (!document.hidden) womenPanel(); }, 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) womenPanel(); });
+}
 playerLinks();
 setTimeout(playerThreadRows, 4000);
 setTimeout(motmArrive, 1500);

@@ -77,6 +77,7 @@ Most of these can be switched on or off in Settings.
 - Who's refereeing the next game, and Celtic's record with every referee since 2020
 - Squad stats, player cards, players on loan and a look at the next opponent
 - League tables with live scores, what Celtic need in Europe, other leagues and player stats
+- The women's team's fixtures, results and league table at the top of their thread
 - Celtic news and videos in one place
 
 ### Reading threads
