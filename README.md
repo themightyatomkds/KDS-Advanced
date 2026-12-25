@@ -66,7 +66,7 @@ Most of these can be switched on or off in Settings.
 ### Match days
 
 - Live scoreboard on match threads, with scorers, line-ups on a pitch, stats and head to head
-- Markers between posts showing when the goals went in
+- Markers between posts showing kick-off, half time, full time and when the goals went in
 - Pop-ups for Celtic goals, full time and the team news while you have the forum open
 - Man of the match picker, your own player ratings and score predictions
 - Hide scores mode, for when you're watching the game later

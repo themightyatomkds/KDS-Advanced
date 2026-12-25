@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Kerrydale Street themes
 // @namespace    kds-themes
-// @version      3.35
+// @version      3.36
 // @description  Themes, taskbar, filters and scoreboard for Kerrydale Street
 // @match        https://kerrydalestreet.co.uk/*
 // @match        https://www.kerrydalestreet.co.uk/*
@@ -4484,6 +4484,9 @@ function scoreDay(key, url, parse) {
   espnMem[key] = { events: hit ? hit.events : [], at: Date.now(), wait };
   return wait;
 }
+// (3.36) ESPN files a postponed, cancelled or abandoned game as finished, 0-0 (state post, completed false): 'off' here, so it's no draw
+const espnOff = words => /postpon|cancel|abandon|suspend/i.test(words || '');
+const espnState = status => { const t = (status || {}).type || {}; return t.state === 'post' && espnOff(t.name + ' ' + t.detail) ? 'off' : t.state || 'pre'; };
 // one league's games on one day from ESPN
 function espnDay(league, ymd) {
   return scoreDay(league + '|' + ymd, espnBase + league + '/scoreboard?dates=' + ymd, d => (d.events || []).map(e => {
@@ -4492,7 +4495,7 @@ function espnDay(league, ymd) {
       return {
         id: e.id, start: Date.parse(e.date), state: (st.type || {}).state, detail: (st.type || {}).shortDetail || '',
         clock: st.displayClock || '',
-        teams: (c.competitors || []).map(x => ({ id: x.team.id, score: x.score,
+        teams: (c.competitors || []).map(x => ({ id: x.team.id, score: x.score, win: x.winner === true,
           names: [x.team.displayName, x.team.shortDisplayName, x.team.abbreviation, x.team.location, x.team.name] })),
         goals: (c.details || []).filter(g => g.scoringPlay && !g.shootout).map(g => ({ team: (g.team || {}).id,
           min: (g.clock || {}).displayValue || '', og: g.ownGoal, pen: g.penaltyKick,
@@ -4595,7 +4598,7 @@ function espnWords(found) {
   const { ev, h, a } = found;
   // the score goes in the match-up ("Lazio 2 v 1 AS Roma"); the status is just the minute or FT
   const goals = [ev.teams[h].score, ev.teams[a].score];
-  if (/postpon|cancel|abandon|suspend/i.test(ev.detail)) return [ev.detail, 'done'];
+  if (espnOff(ev.detail)) return [ev.detail, 'done'];
   if (ev.state === 'in') return [/^HT$/i.test(ev.detail) ? 'HT' : ev.clock, 'live', ...goals];
   if (ev.state === 'post') return [ev.detail, 'done', ...goals];
   return null;
@@ -4615,12 +4618,13 @@ function espnBoard(found, home, away, titleNames) {
     return g.who.replace(/^\p{L}\.\s+/u, '');   // "C. Durán" -> "Durán"
   };
   const hs = ev.teams[h].score, as = ev.teams[a].score;
-  const ht = ev.state === 'in' && /^HT$/i.test(ev.detail);
+  const ht = ev.state === 'in' && /^HT$/i.test(ev.detail), off = espnOff(ev.detail);
   const tag = ev.state === 'post' ? (/AET|pen/i.test(ev.detail) ? 'AET: ' : 'FT: ') : ht ? 'HT: ' : '';
-  scoreboard(home + ' v ' + away + ' - Live Match Thread || ' + tag + hs + '-' + as);
+  scoreboard(home + ' v ' + away + ' - Live Match Thread' + (off ? '' : ' || ' + tag + hs + '-' + as));
   const host = document.querySelector('kds-score');
   if (!host) return;
   const root = host.shadowRoot;
+  if (off) { root.querySelector('.status').textContent = ev.detail.toUpperCase(); return; }   // (3.36) said FULL TIME
   if (ev.state === 'in' && !ht) root.querySelector('.status').textContent = 'LIVE · ' + ev.clock;
   [['#homeNames', ev.teams[h].id], ['#awayNames', ev.teams[a].id]].forEach(([spot, id]) => {
     const box = root.querySelector(spot);
@@ -4763,7 +4767,6 @@ function moreParse(d, g) {
       }))
     };
   };
-  const st = ((((d.header || {}).competitions || [])[0] || {}).status || {}).type || {};
   const info = d.gameInfo || {}, venue = info.venue || {};
   // (2.41) head to head: ESPN's last meetings (seasonseries, any season, before this game) and each side's last five
   const ser = (d.seasonseries || []).find(x => /head/i.test(x.type || '')) || (d.seasonseries || [])[0] || {};
@@ -4771,7 +4774,7 @@ function moreParse(d, g) {
     const side2 = ha => { const c = (e.competitors || []).find(x => x.homeAway === ha) || {}; const t = c.team || {};
       return { id: String(t.id || ''), name: t.displayName || '', score: c.score == null ? '' : String(c.score), win: c.winner === true }; };
     return { id: e.id, date: Date.parse(e.date), comp: (e.competitionName || '').replace(/^\d{4}(-\d{2,4})?\s+/, ''),
-      round: e.roundName || '', state: (e.statusType || {}).state || e.status || '', home: side2('home'), away: side2('away') };
+      round: e.roundName || '', state: e.statusType ? espnState({ type: e.statusType }) : e.status || '', home: side2('home'), away: side2('away') };
   }).filter(e => e.state === 'post' && e.home.id && e.away.id).sort((a, b) => b.date - a.date);
   const form = {};
   (d.lastFiveGames || []).forEach(t => {
@@ -4790,7 +4793,7 @@ function moreParse(d, g) {
   const score = [scoreOf(g.ids[0]), scoreOf(g.ids[1])];
   return {
     h2h, form, start, score, comp: ((d.header || {}).league || {}).name || '', events: markerParse(d, g, start, score),
-    state: st.state || '', home: side(g.ids[0]), away: side(g.ids[1]),
+    state: comp0.status ? espnState(comp0.status) : '', home: side(g.ids[0]), away: side(g.ids[1]),
     venue: [venue.fullName, (venue.address || {}).city].filter(Boolean).join(', '),
     crowd: info.attendance ? Number(info.attendance).toLocaleString('en-GB') : ''
   };
@@ -5119,7 +5122,7 @@ function moreStart(home, away, days, live) {
     const lists = await Promise.all(tries.map(([league, ymd]) => espnDay(league, ymd).catch(() => [])));
     for (let i = 0; i < tries.length; i++) {
       const f = espnFindGame(lists[i], home, away, 0);
-      if (f) return { league: tries[i][0], id: f.ev.id, ids: [f.ev.teams[f.h].id, f.ev.teams[f.a].id] };
+      if (f) return { league: tries[i][0], ymd: tries[i][1], id: f.ev.id, ids: [f.ev.teams[f.h].id, f.ev.teams[f.a].id], clock: f.ev.clock };
     }
     return null;
   };
@@ -5145,13 +5148,16 @@ function moreStart(home, away, days, live) {
       const g = scoreMore.game;
       const d = await fetch(espnBase + g.league + '/summary?event=' + g.id).then(r => r.ok ? r.json() : null).catch(() => null);
       if (!d) return;
+      // (3.36) over: the last minute played, for the full time bar
+      if (espnState((((d.header || {}).competitions || [])[0] || {}).status) === 'post' && markerClock(g.clock) < 91)
+        g.clock = ((await espnDay(g.league, g.ymd).catch(() => [])).find(e => e.id === g.id) || g).clock;
       scoreMore.sum = moreParse(d, g);
       if (scoreMore.tableBase) scoreMore.table = (await tableLive(scoreMore.tableBase)) || scoreMore.tableBase;
       scoreMore.at = Date.now();
       const host = document.querySelector('kds-score');
       if (host) moreDraw(host.shadowRoot);
       goalMarkers();
-      if (scoreMore.sum.state === 'post') clearInterval(timer);
+      if (/^(post|off)$/.test(scoreMore.sum.state)) clearInterval(timer);
     } finally {
       scoreMore.busy = false;
     }
@@ -5171,6 +5177,11 @@ function moreStart(home, away, days, live) {
 // Celtic", green for Celtic, red against), red cards, half time, full time. From ESPN's summary keyEvents (wallclock: the
 // real time; else kick-off + minute) against each post's time[datetime] (minute only): the bar goes before the first post
 // written in that minute or later, and only when a post on this page came before it. Kept in step when posts load.
+// (3.36) ESPN gives kick-off, half time and full time for European games but never for Scottish ones, so those bars were missing. Every
+// goal, card and sub has the match clock in seconds as well as the real time: a half began at the middle one of (real time − clock),
+// right to the second in the games that have both. Half time: 16 minutes before the restart. Full time: 45 minutes + the added time
+// (g.clock, "90'+4'" from ESPN's day scoreboard) after it, within a minute. These are marked est.
+const markerClock = c => { const m = String(c || '').match(/^(\d+)'?(?:\+(\d+))?/); return m ? +m[1] + +(m[2] || 0) : 0; };
 function markerParse(d, g, start, score) {
   const ke = d.keyEvents || [];
   const txt = e => (e.type || {}).text || '';
@@ -5194,6 +5205,32 @@ function markerParse(d, g, start, score) {
       out.push({ k: 'goal', at, min, side: side(e), og: /own goal/i.test(t), pen: /penalty/i.test(t), name: who.displayName || '' });
     else if (/red card/i.test(t)) out.push({ k: 'red', at, min, side: side(e), name: who.displayName || '' });
   });
+  const ho = (((d.header || {}).competitions || [])[0] || {}).status || {}, state = espnState(ho), has = k => out.find(x => x.k === k);
+  if (/^(in|post)$/.test(state)) {
+    const M = 6e4, late = ((ho.type || {}).name || '') + ' ' + ((ho.type || {}).detail || '');
+    const real = ke.filter(e => e.wallclock && per(e) > 0 && per(e) < 5 && !/kick ?off|half|regular|extra|delay|^end/i.test(txt(e)));
+    const began = (n, off) => {
+      const all = real.filter(e => per(e) === n && (e.clock || {}).value > off + 60), un = all.filter(e => e.clock.value < off + (n > 2 ? 900 : 2700));
+      const a = (un.length ? un : all).map(e => Date.parse(e.wallclock) - (e.clock.value - off) * 1000).sort((x, y) => x - y);
+      return a.length ? a[Math.floor((a.length - 1) / 2)] : 0;
+    };
+    const ends = (n, up) => { const a = real.filter(e => up ? per(e) > n : per(e) <= n).map(e => Date.parse(e.wallclock)); return a.length ? (up ? Math.min(...a) : Math.max(...a)) : 0; };
+    const add = (k, at, n) => out.push({ k, est: 1, at: Math.max(Math.min(at, Date.now(), (ends(n, true) || Infinity) - 1e3), ends(n) + 1e3) });   // after the nth half
+    const k0 = has('ko') ? has('ko').at : Math.min(began(1, 0) || start, (ends(0, true) || Infinity) - 1e3);
+    if (!has('ko')) out.push({ k: 'ko', est: 1, at: k0 });
+    const re = ke.find(e => /start 2nd/i.test(txt(e)) && e.wallclock), k2 = re ? Date.parse(re.wallclock) : began(2, 2700);
+    if (!has('ht') && (state === 'post' || k2 || ends(1, true) || /half ?time|\bHT\b|second|2nd|extra|overtime|shoot|(\b|_)pen/i.test(late)))
+      add('ht', Math.max(k0 + 45.5 * M, k2 ? k2 - 16 * M : k0 + 47 * M), 1);
+    if (!has('end') && state === 'post') {
+      // the last minute on the clock: "90'+4'", or "94'" when it went straight to penalties (League Cup groups)
+      const last = markerClock(g.clock), s2 = k2 || k0 + 63 * M;
+      if (last > 105 || /AET|extra|overtime/i.test(late) || ends(2, true)) {
+        const k3 = began(3, 5400), over = k3 ? k3 - 5 * M : s2 + 49 * M;
+        add('end', over, 2); add('et', k3 || over + 5 * M, 2);
+        add('end', (began(4, 6300) || (k3 || over + 5 * M) + 17 * M) + (15 + (last > 120 ? last - 120 : 2)) * M, 4);
+      } else add('end', s2 + (45 + (last > 90 ? last - 90 : 4)) * M, 4);
+    }
+  }
   out.sort((a, b) => a.at - b.at);
   // the score after each goal; an own goal may be filed under the side that put it in: whichever way adds up
   const run = flip => { let h = 0, a = 0; return out.filter(x => x.k === 'goal').map(x => {
@@ -5224,35 +5261,44 @@ function goalMarkers() {
   const asc = posts[0][1] <= posts[posts.length - 1][1];   // the forum can be set to newest first
   const names = [sum.home.name, sum.away.name].map(n => swapText(n));
   const celt = game.ids.map(String).indexOf('256');
-  const classic = current === 'Classic';
-  sum.events.forEach(e => {
-    const key = e.k + e.at;
+  const classic = current === 'Classic', keep = new Set();
+  sum.events.forEach((e, i) => {
+    // (one that's worked out can move a little as more comes in: known by its place, not its time)
+    const key = e.est ? e.k + '-' + sum.events.slice(0, i).filter(x => x.k === e.k).length : e.k + e.at;
     const minute = Math.floor(e.at / 6e4) * 6e4;
     const idx = posts.findIndex(([, t]) => asc ? t >= minute : t < minute);
     let el = document.querySelector('[data-kds-gm="' + key + '"]');
-    if (idx <= 0) { if (el) el.remove(); return; }
+    if (idx <= 0) return;
+    keep.add(key);
     if (!el) {
       el = document.createElement('div');
       el.dataset.kdsGm = key;
       const line = () => { const l = document.createElement('span'); set(l, { flex: '1 1 0', height: '1px', background: 'currentColor', opacity: '.3', 'min-width': '12px' }); return l; };
-      const pill = document.createElement('span');
-      const sc = names[0] + ' ' + e.score[0] + '-' + e.score[1] + ' ' + names[1];
-      pill.textContent = e.k === 'ko' ? 'KICK-OFF' : e.k === 'ht' ? 'HALF TIME · ' + sc : e.k === 'et' ? 'EXTRA TIME' :
+      el.append(line(), document.createElement('span'), line());
+      set(el, { display: 'flex', 'align-items': 'center', gap: '8px', margin: classic ? '4px 0' : '8px 4px', padding: '0', clear: 'both' });
+    }
+    const sc = names[0] + ' ' + e.score[0] + '-' + e.score[1] + ' ' + names[1];
+    const words = e.k === 'ko' ? 'KICK-OFF' : e.k === 'ht' ? 'HALF TIME · ' + sc : e.k === 'et' ? 'EXTRA TIME' :
         e.k === 'end' ? (e.ft ? 'FULL TIME · ' : 'END OF 90 MINUTES · ') + sc :
         e.k === 'goal' ? '⚽ ' + e.min + ' ' + (e.name || 'Goal') + (e.pen ? ' (pen)' : '') + (e.og ? ' (og)' : '') + ' · ' + sc :
         '🟥 ' + e.min + ' ' + (e.name || 'Red card') + (e.side >= 0 ? ' (' + names[e.side] + ')' : '');
-      const ours = e.k === 'goal' && celt >= 0 && e.side >= 0 ? e.side === celt : null;
+    const ours = e.k === 'goal' && celt >= 0 && e.side >= 0 ? e.side === celt : null;
+    // (3.36) written again when ESPN puts something right (a scorer's name comes late, an own goal)
+    if (el.kdsSays !== words + ours) {
+      el.kdsSays = words + ours;
+      const pill = el.children[1];
+      pill.textContent = words;
       set(pill, { flex: '0 1 auto', 'max-width': '86%', 'text-align': 'center', font: 'bold 11px/1.35 ' + (classic ? 'Verdana, sans-serif' : 'sans-serif'),
         'letter-spacing': '.3px', padding: '3px 10px', 'border-radius': classic ? '0' : '12px', 'overflow-wrap': 'anywhere',
         background: ours === true ? '#01874A' : ours === false ? '#b3392f' : 'rgba(128,128,128,.14)',
         color: ours !== null ? '#FFF' : 'inherit', '-webkit-text-fill-color': ours !== null ? '#FFF' : 'currentColor',
         border: ours !== null ? '0' : '1px solid rgba(128,128,128,.4)' });
-      el.append(line(), pill, line());
-      set(el, { display: 'flex', 'align-items': 'center', gap: '8px', margin: classic ? '4px 0' : '8px 4px', padding: '0', clear: 'both' });
     }
     const before = posts[idx][0];
     if (el.nextElementSibling !== before) before.before(el);
   });
+  // (3.36) a goal that's taken off again (VAR) takes its bar with it
+  document.querySelectorAll('[data-kds-gm]').forEach(x => { if (!keep.has(x.dataset.kdsGm)) x.remove(); });
 }
 
 // ---------- Quote just a bit (2.43) ----------
@@ -6057,9 +6103,9 @@ function tableFromBbc(league, d) {
   if (stages === split) groups.reduce((n, g) => { g.rows.forEach(r => { r.rank += n; }); return n + g.rows.length; }, 0);
   return { at: Date.now(), league, name: tn.name || '', season: y + '-' + String(y + 1).slice(2) + ' ' + (tn.name || ''), groups, form };
 }
-function tableGet(league) {
+function tableGet(league, age = 10 * 6e4) {
   const kept = JSON.parse(sessionStorage.getItem('kdsTables') || '{}')[league];
-  if (kept && Date.now() - kept.at < 10 * 6e4) return Promise.resolve(kept);
+  if (kept && Date.now() - kept.at < age) return Promise.resolve(kept);
   if (tableWait[league]) return tableWait[league];
   const bbc = tableBbc[league];
   return (tableWait[league] = fetch(bbc ? tableBbcUrl(bbc) : tableBase + league + '/standings').then(r => r.ok ? r.json() : null).then(d => {
@@ -6092,9 +6138,29 @@ function tableGet(league) {
 // (2.41) each team's last five results in the competition, for the table's Form column. ESPN's standings have no form, so
 // the league's scoreboard is asked a month at a time (?dates=YYYYMM, ~20KB gzipped each), newest first, until every team
 // has five finished games of this season (at most 6 months). Kept 30 minutes in sessionStorage kdsForm.
-// form[teamId] = [[W/D/L, opponent, our goals, theirs, home 1/0, ms], ...] oldest first
+// form[teamId] = [[W/D/L, opponent, our goals, theirs, home 1/0, ms, games played after it], ...] oldest first
+// (3.36) today's results are added from the day's scoreboard: one was missing from the column for up to half an hour after full time.
 const formWait = {};
-function tableForm(league, ids) {
+const tableForm = (league, ids) => formMonths(league, ids).then(async form => {
+  if (!form || spoilOn()) return form;
+  (await tableDay(league)).filter(e => e.state === 'post' && !espnOff(e.detail) && e.teams.length === 2).forEach(e => {
+    const [h, a] = e.teams;
+    [[h, a, 1], [a, h, 0]].forEach(([u, o, home]) => {
+      const f = form[u.id];
+      if (!f || f.some(x => Math.abs(x[5] - e.start) < 36e5)) return;
+      f.push([u.win ? 'W' : o.win ? 'L' : +u.score > +o.score ? 'W' : +u.score < +o.score ? 'L' : 'D', o.names[0] || '', String(u.score), String(o.score), home, e.start, null]);
+      f.sort((x, y) => x[5] - y[5]).splice(0, f.length - 5);
+    });
+  });
+  return form;
+});
+// a league's games today (ESPN files them by US date: before 6 in the morning, yesterday's too)
+const tableDay = async league => {
+  const now = new Date(), days = [ymdOf(now)];
+  if (now.getHours() < 6) days.push(ymdOf(new Date(now - 864e5)));
+  return (await Promise.all(days.map(d => espnDay(league, d).catch(() => [])))).flat();
+};
+function formMonths(league, ids) {
   const all = JSON.parse(sessionStorage.getItem('kdsForm') || '{}');
   const kept = all[league];
   if (kept && Date.now() - kept.at < 30 * 6e4) return Promise.resolve(kept.form);
@@ -6116,7 +6182,7 @@ function tableForm(league, ids) {
         if (season == null && yr != null) season = yr;
         if (yr != null && yr !== season) { older = true; return; }
         const c = (e.competitions || [])[0] || {};
-        if ((((c.status || e.status || {}).type) || {}).state !== 'post' || games[e.id]) return;
+        if (espnState(c.status || e.status) !== 'post' || games[e.id]) return;
         const t = (c.competitors || []);
         const h = t.find(x => x.homeAway === 'home'), a = t.find(x => x.homeAway === 'away');
         if (!h || !a) return;
@@ -6126,36 +6192,53 @@ function tableForm(league, ids) {
         [[h, a, 1], [a, h, 0]].forEach(([us, them, home]) => {
           const id = String((us.team || {}).id || '');
           const res = us.winner === true ? 'W' : them.winner === true ? 'L' : +sc(us) > +sc(them) ? 'W' : +sc(us) < +sc(them) ? 'L' : 'D';
-          (form[id] = form[id] || []).push([res, (them.team || {}).displayName || '', sc(us), sc(them), home, at]);
+          // (3.36) ESPN gives each team's record as it stood after the game ("14-1-3"), for tableLive
+          const rec = ((us.records || [])[0] || {}).summary || '';
+          (form[id] = form[id] || []).push([res, (them.team || {}).displayName || '', sc(us), sc(them), home, at,
+            /^\d+(-\d+)+$/.test(rec) ? rec.split('-').reduce((x, y) => x + +y, 0) : null]);
         });
       });
       if (older || (ids.length && ids.every(id => (form[id] || []).length >= 5))) break;
     }
     Object.keys(form).forEach(id => { form[id] = form[id].sort((x, y) => x[5] - y[5]).slice(-5); });
     delete formWait[league];
-    try { all[league] = { at: Date.now(), form }; sessionStorage.setItem('kdsForm', JSON.stringify(all)); } catch (e) { /* full: not kept */ }
+    try { const now2 = JSON.parse(sessionStorage.getItem('kdsForm') || '{}'); now2[league] = { at: Date.now(), form }; sessionStorage.setItem('kdsForm', JSON.stringify(now2)); } catch (e) { /* full: not kept */ }
     return form;
   })().catch(() => { delete formWait[league]; return kept ? kept.form : null; }));
 }
 // (3.06) the table as it stands: games on now from ESPN's day scoreboard (espnDay, asked again after 50s) added to each
 // team's line (P W D L GD Pts), rows put in order again (points, goal difference, then the old place) and the zones kept by
-// place; r.was = the place before, r.live = {us, them, opp, clock, ft}. A game finished since the table was fetched (kicked off
-// less than 100 minutes before it) counts too, as ESPN's table may not have it yet. Not for the BBC's tables. null: nothing on.
-async function tableLive(t) {
+// place; r.was = the place before, r.live = {us, them, opp, clock, ft}. Not for the BBC's tables. null: nothing on.
+// (3.36) A game that's over counts until ESPN's own table has it (some minutes later; going by the clock, the points dropped back to
+// those from before the game in between): it has once a team has played more there than after its game before this one (tableForm).
+async function tableLive(t, again) {
   if (!t || tableBbc[t.league] || spoilOn()) return null;
-  const now = new Date(), days = [ymdOf(now)];
-  if (now.getHours() < 6) days.push(ymdOf(new Date(now - 864e5)));
-  const evs = (await Promise.all(days.map(d => espnDay(t.league, d).catch(() => [])))).flat()
-    .filter(e => e.state === 'in' || (e.state === 'post' && t.at < e.start + 100 * 6e4));
+  const evs = (await tableDay(t.league)).filter(e => /^(in|post)$/.test(e.state) && !espnOff(e.detail));
   if (!evs.length) return null;
+  const n = x => parseInt(x) || 0, gp = {};
+  t.groups.forEach(g => g.rows.forEach(r => { gp[r.id] = n(r.gp); }));
+  const form = await tableForm(t.league, Object.keys(gp)) || {}, known = Object.keys(form).length > 0;
+  const counted = (e, ids) => {
+    const sure = ids.map(id => {
+      const last = (form[id] || []).filter(x => x[5] < e.start - 36e5).pop();
+      return [gp[id], last ? last[6] : known && gp[id] < 2 ? 0 : null];
+    }).filter(([n, before]) => n != null && before != null);
+    // no record to go by: a table fetched while the game was still on can't have it
+    return sure.length ? sure.some(([n, before]) => n > before) : e.state === 'post' && t.at > e.start + 110 * 6e4;
+  };
+  const has = new Map(evs.filter(e => (e.teams || []).length > 1).map(e => [e, counted(e, e.teams.map(x => String(x.id)))]));
+  // if ESPN's table has a game that's still on (or was when it was asked for), its points may be ten minutes old: a new one
+  if (!again && Date.now() - t.at > 55e3 && [...has].some(([e, x]) => x && (e.state === 'in' || t.at < e.start + 115 * 6e4))) {
+    const fresh = await tableGet(t.league, 55e3);
+    if (fresh && fresh.at > t.at) return (await tableLive(fresh, true)) || fresh;
+  }
   const live = {};
-  evs.forEach(e => {
-    const [a, b] = e.teams || [];
-    if (!a || !b) return;
+  has.forEach((x, e) => {
+    const [a, b] = e.teams, ft = e.state === 'post';
+    if (x && ft) return;
     [[a, b], [b, a]].forEach(([u, o]) => { live[String(u.id)] = { us: parseInt(u.score) || 0, them: parseInt(o.score) || 0,
-      opp: (o.names || [])[0] || '', clock: e.state === 'post' ? 'FT' : e.detail || e.clock || '', ft: e.state === 'post' }; });
+      opp: (o.names || [])[0] || '', clock: ft ? 'FT' : e.detail || e.clock || '', ft, has: x }; });
   });
-  const n = x => parseInt(x) || 0;
   let on = 0, ft = 0;
   const groups = t.groups.map(g => {
     if (!g.rows.some(r => live[r.id])) return g;
@@ -6165,6 +6248,7 @@ async function tableLive(t) {
       const L = live[r.id];
       if (!L) return Object.assign({}, r, { was: r.rank });
       if (L.ft) ft++; else on++;
+      if (L.has) return Object.assign({}, r, { was: r.rank, live: L });   // ESPN's table has the score so far in it
       const res = L.us > L.them ? 'w' : L.us < L.them ? 'l' : 'd', gd = n(r.gd) + L.us - L.them;
       return Object.assign({}, r, { was: r.rank, live: L, gp: String(n(r.gp) + 1), w: String(n(r.w) + (res === 'w')), d: String(n(r.d) + (res === 'd')),
         l: String(n(r.l) + (res === 'l')), gd: (gd > 0 ? '+' : '') + gd, pts: String(n(r.pts) + (res === 'w' ? 3 : res === 'd' ? 1 : 0)) });
@@ -6195,7 +6279,7 @@ function tableLeaders(league) {
         n: Math.round(l.value || 0), apps: sv.appearances != null ? Math.round(sv.appearances) : null };
     });
     const t = { at: Date.now(), goals: list('goalsLeaders'), assists: list('assistsLeaders') };
-    try { all[league] = t; sessionStorage.setItem('kdsLeaders', JSON.stringify(all)); } catch (e) { /* full: not kept */ }
+    try { const now2 = JSON.parse(sessionStorage.getItem('kdsLeaders') || '{}'); now2[league] = t; sessionStorage.setItem('kdsLeaders', JSON.stringify(now2)); } catch (e) { /* full: not kept */ }
     return t;
   }).catch(() => { delete leadWait[league]; return kept || null; }));
 }
@@ -6277,9 +6361,9 @@ function tableSeason(league, ids) {
         const hid = String((h.team || {}).id || ''), aid = String((a.team || {}).id || '');
         if (!want.has(hid) || !want.has(aid)) return;
         const sc = x => x.score == null ? '' : typeof x.score === 'object' ? String(x.score.displayValue ?? '') : String(x.score);
-        const state = (((c.status || e.status || {}).type) || {}).state || 'pre';
+        const state = espnState(c.status || e.status), none = state === 'pre' || state === 'off';
         const ab = x => (x.team || {}).abbreviation || ((x.team || {}).displayName || '').slice(0, 3).toUpperCase();
-        games[e.id] = [String(e.id), Date.parse(e.date), hid, aid, state === 'pre' ? '' : sc(h), state === 'pre' ? '' : sc(a), state, ab(h), ab(a)];
+        games[e.id] = [String(e.id), Date.parse(e.date), hid, aid, none ? '' : sc(h), none ? '' : sc(a), state, ab(h), ab(a)];
         mine++;
       });
       return mine;
@@ -6617,7 +6701,8 @@ async function euroGames(league, ids) {
   (await Promise.all([...days].map(d => espnDay(league, d).catch(() => [])))).flat().forEach(e => { fresh[e.id] = e; });
   return s.games.map(g => {
     const e = fresh[g[0]], sc = id => { const t = e && (e.teams || []).find(x => String(x.id) === id); return t ? parseInt(t.score, 10) || 0 : 0; };
-    const o = e && e.state !== 'pre' ? { state: e.state, hg: sc(g[2]), ag: sc(g[3]) } : { state: g[6], hg: +g[4] || 0, ag: +g[5] || 0 };
+    // ((3.36) a postponed one is still to be played)
+    const o = e && e.state !== 'pre' && !espnOff(e.detail) ? { state: e.state, hg: sc(g[2]), ag: sc(g[3]) } : { state: g[6] === 'off' ? 'pre' : g[6], hg: +g[4] || 0, ag: +g[5] || 0 };
     return Object.assign(o, { h: g[2], a: g[3], start: g[1], gone: o.state === 'in' ? euroGone(e, g[1]) : 0 });
   });
 }
@@ -7225,7 +7310,9 @@ function openTable() {
     if (!st || document.hidden || tableBbc[st.want] || (vw() === 'table' ? split !== 'all' : vw() !== 'need')) return;
     const t0 = await tableGet(st.want);
     const lv = await tableLive(t0);
-    if (S !== st || (!lv && !st.t.live && !st.t.ft && t0 === st.t0)) return;
+    const form = t0 && await tableForm(st.want, t0.groups.flatMap(g => g.rows.map(r => r.id))), fresh = form && JSON.stringify(form) !== JSON.stringify(st.form);
+    if (S !== st || (!lv && !st.t.live && !st.t.ft && t0 === st.t0 && !fresh)) return;
+    if (fresh) st.form = form;
     st.t0 = t0 || st.t0; st.t = lv || st.t0; st.paint();
   }, 60e3);
   if (!shown.includes(pick) && tableComps.some(c => c[0] === pick)) shown.push(pick);
@@ -7275,15 +7362,14 @@ function celticSched(kind, fresh, team) {
   const kept = all[kind];
   if (!fresh && kept && Date.now() - kept.at < 10 * 6e4) return Promise.resolve(kept);
   if (celticWait[wk]) return celticWait[wk];
-  return (celticWait[wk] = fetch(espnBase + 'all/teams/' + team + '/schedule' + (kind === 'fx' ? '?fixture=true' : '')).then(r => r.ok ? r.json() : null).then(d => {
-    delete celticWait[wk];
-    if (!d) return kept || null;
+  return (celticWait[wk] = fetch(espnBase + 'all/teams/' + team + '/schedule' + (kind === 'fx' ? '?fixture=true' : '')).then(r => r.ok ? r.json() : null).then(async d => {
+    if (!d) { delete celticWait[wk]; return kept || null; }
     const games = (d.events || []).map(e => {
       const c = (e.competitions || [])[0] || {};
       const us = (c.competitors || []).find(x => String((x.team || {}).id) === team);
       const them = (c.competitors || []).find(x => x !== us);
-      if (!us || !them) return null;
       const st = (c.status || e.status || {});
+      if (!us || !them || espnState(st) === 'off') return null;   // (3.36) postponed: no 0-0 draw
       const score = x => x.score == null ? '' : typeof x.score === 'object' ? (x.score.displayValue ?? '') : String(x.score);
       const league = (e.league || {}).slug || '';
       return { id: e.id, start: Date.parse(e.date), timeValid: e.timeValid !== false, league,
@@ -7294,15 +7380,37 @@ function celticSched(kind, fresh, team) {
         venue: ((c.venue || {}).fullName || ''), note: ((c.notes || [])[0] || {}).text || '' };
     }).filter(Boolean);
     const t = { at: Date.now(), season: (d.season || {}).displayName || '', games };
+    // (3.36) read again just before saving: fixtures and results are asked for together, and the second to arrive used to put
+    // the first one's old copy back (a game was "live" again after full time)
+    const read = () => { const a = JSON.parse(sessionStorage.getItem(store) || '{}'); return [a, store === 'kdsTeams' ? (a[team] = a[team] || {}) : a]; };
+    // a game that has left the fixtures but isn't in the results yet: kept, as the day's scoreboard has it, till the results do
+    const [, was] = read(), left = [];
+    if (kind === 'fx' && was.fx) for (const g of was.fx.games) {
+      if (g.start > Date.now() || g.start < Date.now() - 12 * 36e5 || [...games, ...(was.res ? was.res.games : [])].some(x => x.id === g.id)) continue;
+      const e = (await Promise.all(espnDates(g.start).map(y => espnDay(g.league, y).catch(() => [])))).flat().find(x => x.id === g.id);
+      const a = e && e.teams.find(x => String(x.id) === team), b = e && e.teams.find(x => x !== a);
+      if (a && b && !espnOff(e.detail)) left.push(Object.assign({}, g, { us: String(a.score ?? ''), them: String(b.score ?? ''), won: a.win === true, lost: b.win === true,
+        state: e.state, detail: e.detail, clock: e.clock }));
+    }
+    delete celticWait[wk];
+    games.push(...left);
     try {
-      all[kind] = t;
-      if (store === 'kdsTeams') Object.keys(all0).sort((a, b) => Math.max(...Object.values(all0[b]).map(x => x.at)) -
-        Math.max(...Object.values(all0[a]).map(x => x.at))).slice(12).forEach(k => delete all0[k]);
-      sessionStorage.setItem(store, JSON.stringify(all0));
+      const [all1, mine] = read();
+      if (left.length && mine.res) mine.res.at = 0;   // asked for again next time
+      mine[kind] = t;
+      if (store === 'kdsTeams') Object.keys(all1).sort((a, b) => Math.max(...Object.values(all1[b]).map(x => x.at)) -
+        Math.max(...Object.values(all1[a]).map(x => x.at))).slice(12).forEach(k => delete all1[k]);
+      sessionStorage.setItem(store, JSON.stringify(all1));
     } catch (e) { /* full: not kept */ }
     return t;
   }).catch(() => { delete celticWait[wk]; return kept || null; }));
 }
+// (3.36) every game once: one that's in both lists is taken from the one that has it further on, else from the newest reply
+const schedGames = (fx, res) => {
+  const rank = { pre: 0, in: 1, post: 2 }, by = {};
+  [fx, res].filter(Boolean).sort((a, b) => b.at - a.at).forEach(t => t.games.forEach(g => { if (!by[g.id] || rank[g.state] > rank[by[g.id].state]) by[g.id] = g; }));
+  return Object.values(by);
+};
 // W / D / L for a finished game (a shoot-out or extra time decides it: ESPN marks the winner)
 const celticWdl = g => g.won ? 'W' : g.lost ? 'L' : (Number(g.us) > Number(g.them) ? 'W' : Number(g.us) < Number(g.them) ? 'L' : 'D');
 // a time in the zone picked in Settings (kick-off times): parts for the rows
@@ -7622,14 +7730,7 @@ function openCeltic() {
   }, true);
   const st = load('kdsCelticPick', { tab: 'fx', comp: '' });
   let fx = null, res = null, refs = null;
-  // every game once (the one on now can be in either list), newest reply first
-  const games = () => {
-    const seen = {};
-    [...(fx ? fx.games : []), ...(res ? res.games : [])].forEach(g => {
-      if (!seen[g.id] || (g.state === 'in' && seen[g.id].state !== 'in')) seen[g.id] = g;
-    });
-    return Object.values(seen);
-  };
+  const games = () => schedGames(fx, res);
   const drawTop = () => {
     const all = games();
     const top = q('.top');
@@ -7801,7 +7902,7 @@ function openCeltic() {
     const body = q('.body');
     body.textContent = '';
     if (!res) { q('.chips').textContent = ''; body.innerHTML = '<div class="msg">Loading…</div>'; return; }
-    const done = res.games.filter(g => g.state === 'post' && !/friendly/.test(g.league) && g.us !== '' && g.them !== '')
+    const done = games().filter(g => g.state === 'post' && !/friendly/.test(g.league) && g.us !== '' && g.them !== '')
       .sort((a, b) => a.start - b.start);
     const comps = [...new Set(done.map(g => g.comp))];
     const comp = comps.includes(st.comp) ? st.comp : '';
@@ -7951,7 +8052,7 @@ function openCeltic() {
     if (!host.isConnected) return;
     fx = a || fx; res = b || res;
     // (2.43) my predictions settled from the results
-    if (cfg.predict && res) { const mine = predAll(); res.games.forEach(g => { if (mine[g.id] && g.state === 'post') predSettle(g.id, g.us, g.them); }); }
+    if (cfg.predict && res) { const mine = predAll(); games().forEach(g => { if (mine[g.id] && g.state === 'post') predSettle(g.id, g.us, g.them); }); }
     draw();
     const hot = games().some(g => g.state === 'in' || (g.state === 'pre' && Math.abs(g.start - Date.now()) < 20 * 6e4));
     clearTimeout(timer);
@@ -8322,24 +8423,27 @@ function liveScore() {
       const days = [ymdOf(day), ymdOf(new Date(+day + 864e5)), ymdOf(new Date(+day - 864e5))];
       moreStart(home, away, days, false);
       const found = await findScore(home, away, 0, days, celticLeagues);
-      if (found && found.ev.state === 'post') espnBoard(found, home, away, namesIn(last));
+      if (found && found.ev.state === 'post' && !espnOff(found.ev.detail)) espnBoard(found, home, away, namesIn(last));
     })();
     return;
   }
   let busy = false, timer;
   moreStart(home, away, null, true);
   // ESPN first: the game is looked for in Celtic's competitions today (and yesterday, for late kick-offs)
-  let espn = null, searched = 0;
+  let espn = null, searched = 0, asked = 0;
   const fromEspn = async () => {
     if (!espn && Date.now() - searched > 5 * 6e4) {
       searched = Date.now();
       const days = [ymdOf(new Date()), ymdOf(new Date(Date.now() - 864e5))];
       const found = await findScore(home, away, 0, days, celticLeagues);
-      if (found && found.ev.state !== 'pre') espn = { from: found.from, ymd: found.ymd, id: found.ev.id };
+      if (found) espn = { from: found.from, ymd: found.ymd, id: found.ev.id, start: found.ev.start };
     }
-    if (!espn) return false;
+    // (3.36) every five minutes before kick-off, then every minute: LIVE shows within a minute of it (was up to five)
+    if (!espn || (espn.start > Date.now() + 6e4 && Date.now() - asked < 5 * 6e4)) return false;
+    asked = Date.now();
     const found = espnFindGame((await dayOf(espn.from, espn.ymd)).filter(e => e.id === espn.id), home, away);
-    if (!found) return false;
+    if (!found) { espn = null; return false; }
+    if (found.ev.state === 'pre') return false;
     espnBoard(found, home, away, namesIn(last));
     if (found.ev.state === 'post') clearInterval(timer);
     return true;
@@ -11185,13 +11289,8 @@ async function fabScore() {
   fabBusy = true;
   try {
     const [fx, res] = await Promise.all([celticSched('fx'), celticSched('res')]);
-    const now = Date.now(), rank = { pre: 0, in: 1, post: 2 };
-    const byId = {};
-    [...(fx ? fx.games : []), ...(res ? res.games : [])].forEach(g => {
-      const was = byId[g.id];
-      if (!was || (rank[g.state] || 0) > (rank[was.state] || 0)) byId[g.id] = g;
-    });
-    const games = Object.values(byId).filter(g => g.start).sort((a, b) => a.start - b.start);
+    const now = Date.now();
+    const games = schedGames(fx, res).filter(g => g.start).sort((a, b) => a.start - b.start);
     const vs = g => (g.home ? 'Celtic v ' + swapText(g.opp) : swapText(g.opp) + ' v Celtic') + (g.comp ? ' · ' + g.comp : '');
     // the game on now (or just finished): kicked off up to 5 hours ago
     const now0 = games.filter(g => g.timeValid && g.start <= now + 6e4 && g.start > now - 5 * 36e5).pop();
@@ -11207,7 +11306,8 @@ async function fabScore() {
           } catch (e) { fabFound = { id: g.id, at: now, words: null }; }
         }
         words = fabFound.words;
-      } else if (fabFound && fabFound.id === g.id) words = fabFound.words;
+      // (3.36) only once it said the game was over: a last look from just before full time stood there for hours
+      } else if (fabFound && fabFound.id === g.id && fabFound.words && fabFound.words[1] === 'done') words = fabFound.words;
       let us, them, state, clock;
       if (words && words[2] != null && words[2] !== '') {
         const hs = words[2], as = words[3];
@@ -11226,7 +11326,7 @@ async function fabScore() {
         const r = g.won ? 'W' : g.lost ? 'L' : +us > +them ? 'W' : +us < +them ? 'L' : 'D';
         return fabPaint((/AET|pen/i.test(clock || '') ? 'AET ' : 'FT ') + us + '-' + them, { W: '#01874A', D: '#9a7a14', L: '#b3392f' }[r], vs(g));
       }
-      if (g.start > now - 150 * 6e4) return fabPaint('⚽ Kick-off', '#01874A', vs(g));
+      if (g.start > now - 150 * 6e4 && !(words && espnOff(words[0]))) return fabPaint('⚽ Kick-off', '#01874A', vs(g));
     }
     // the countdown: the next game kicking off in the next 3 days
     const next = games.find(g => g.timeValid && g.state === 'pre' && g.start > now);
@@ -14029,7 +14129,7 @@ function topicScores() {
   const run = async () => {
     if (document.hidden) return;
     const [fx, res] = await Promise.all([celticSched('fx'), celticSched('res')]);
-    const games = [...(fx ? fx.games : []), ...(res ? res.games : [])];
+    const games = schedGames(fx, res);
     const now = Date.now();
     let live = false;
     await Promise.all(rows.map(async row => {
@@ -14071,11 +14171,6 @@ function rangersCard({ home, away, hs, as, comp }) {
   goalCard({ kind: 'lol', img: lolhunsUrl, head: swapText('Rangers') + (us < them ? ' lose!' : ' drop points!'), wait: 15000,
     line: goalLine(swapText(home), swapText(away), hs, as, ''), small: (us < them ? 'Defeat' : 'Draw') + (comp ? ' · ' + comp : '') });
 }
-const rangersGames = (fx, res) => {
-  const seen = {};
-  [...(fx ? fx.games : []), ...(res ? res.games : [])].forEach(g => { if (!seen[g.id] || g.state === 'in') seen[g.id] = g; });
-  return Object.values(seen);
-};
 let rangersBusy = false;
 async function rangersWatch() {
   if (!cfg.rangersWatch || document.hidden || rangersBusy) return;
@@ -14083,7 +14178,7 @@ async function rangersWatch() {
   try {
     const [fx, res] = await Promise.all([celticSched('fx', false, '257'), celticSched('res', false, '257')]);
     const now = Date.now();
-    for (const g of rangersGames(fx, res)) {
+    for (const g of schedGames(fx, res)) {
       if (!g.timeValid || g.start > now + 6e4 || g.start < now - 4 * 36e5 || load('kdsGoalSeen', {})['r' + g.id]) continue;
       const home = g.home ? 'Rangers' : g.opp, away = g.home ? g.opp : 'Rangers';
       let words = null;
@@ -14349,11 +14444,11 @@ function openMentions() {
 const lineupTried = {};
 function lineupBody(f, xi, subs) {
   const line = pos => /^G/.test(pos) ? 0 : /B$|^CD|^CB|^SW/.test(pos) ? 1 : /^F|^CF|^ST/.test(pos) ? 4 : /^AM|^LW$|^RW$/.test(pos) ? 3 : 2;
-  const short = n => { const w = swapText(n).split(' '); return w.length > 1 ? w.slice(1).join(' ') : w[0]; };
-  const rows = [0, 1, 2, 3, 4].map(k => xi.filter(p => line(p.pos) === k).sort((a, b) => a.place - b.place).map(p => moreEsc(short(p.name))))
+  const short = p => moreEsc(swapText(pitchName(p)));   // ((3.36) Yang was "Hyun-Jun")
+  const rows = [0, 1, 2, 3, 4].map(k => xi.filter(p => line(p.pos) === k).sort((a, b) => a.place - b.place).map(short))
     .filter(r => r.length);
   return (f ? `<div class="fm">${moreEsc(f)}</div>` : '') + `<div>${rows.map(r => r.join(', ')).join('; ')}</div>` +
-    (subs.length ? `<div class="sb">Subs: ${subs.map(p => moreEsc(short(p.name))).join(', ')}</div>` : '') + '<div class="tap">Tap to close</div>';
+    (subs.length ? `<div class="sb">Subs: ${subs.map(short).join(', ')}</div>` : '') + '<div class="tap">Tap to close</div>';
 }
 async function lineupWatch() {
   if (!cfg.goalLineups || document.hidden) return;
@@ -16880,7 +16975,7 @@ function openSettings() {
       ${settingsThemeCss}
     </style>
     <div class="back"><div class="panel">
-      <div class="head"><b>Settings</b><span>Version 3.35</span></div>
+      <div class="head"><b>Settings</b><span>Version 3.36</span></div>
       <div class="sfind"><input type="text" id="sfind" placeholder="Search settings" autocomplete="off" enterkeyhint="search"><div id="sfindNote" class="note"></div></div>
       <details open><summary>Words</summary>
         <label>Word filter (one per line: word = new word)</label>
