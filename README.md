@@ -109,8 +109,8 @@ Most of these can be switched on or off in Settings.
 
 1. Tap **☰**, then **Settings**, open **Own themes** and tap **Make a theme**.
 2. Pick a theme to start from and give yours a name.
-3. Tap **Background**, **Writing** or **Links, buttons** and move the sliders. You can see how it looks as you go, and it tells
-   you if the writing would be hard to read.
+3. Tap **Background**, **Writing** or **Links, buttons**, then pick one of the ready-made colours or mix your own with the sliders.
+   The sample at the top shows how it looks, with a line under it if it would be hard to read.
 4. Tap **Save theme**. It joins the other themes, and only you see it.
 
 To share a theme, tap **Copy** and post the code. To use someone else's, tap **Add from a code**, paste the code in and tap
@@ -120,8 +120,11 @@ To share a theme, tap **Copy** and post the code. To use someone else's, tap **A
 kds-Paradise-0c3a27-eafff2-ffd54a
 ```
 
-Your own themes use the forum's normal layout, so Retro, Classic and Office can't be recoloured. The sliders leave out blue, and
-codes with blue in them can't be added.
+Your own themes use the forum's normal layout, so Retro, Classic and Office can't be recoloured. If a code doesn't work, update the
+script first: older versions can't add themes with blue in them.
+
+From 22:00 to 07:00 the screen goes a bit dimmer and more orange, to be easier on the eyes. Your own themes keep their exact colours.
+You can change both in **Settings → Night theme**.
 
 ## Good to know
 

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Kerrydale Street themes
 // @namespace    kds-themes
-// @version      3.31
+// @version      3.32
 // @description  Themes, taskbar, filters and scoreboard for Kerrydale Street
 // @match        https://kerrydalestreet.co.uk/*
 // @match        https://www.kerrydalestreet.co.uk/*
@@ -117,9 +117,10 @@ function nightTheme() {
 }
 
 // ---------- Own themes (3.31): three colours each, made in the theme maker or added from a code somebody posted ----------
-// Background, writing, links and buttons. Every other shade is worked out from them (the page behind the panels here, the boards'
-// in boardPal()). localStorage kdsOwnThemes [{n, bg, ink, acc}]. Whatever is picked, pasted or restored from a backup: no blue
-// (noBlue), and writing that can be read (ownFix), so no theme can make the forum unusable.
+// Background, writing, links and buttons, (3.32) used exactly as picked: any colour, blue too (the user: "if they want blue then that's
+// up to them"), easy to read or not (the theme maker says when it isn't). Every other shade is worked out from them: the page
+// behind the panels and the quieter writing here, the boards' in boardPal(). The boards can be read whatever the theme, so
+// there's always a way back from one that can't. localStorage kdsOwnThemes [{n, bg, ink, acc}].
 const hexRgb = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
 const rgbHex = a => '#' + a.map(v => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('');
 function hexHsl(c) {   // hue 0-360, strength and lightness 0-1
@@ -134,8 +135,8 @@ function hslHex(h, s, l) {
 // blue, or near enough to look it (turquoise to violet); greys with a hair of it don't count
 const isBlue = c => { const a = hexRgb(c), h = hexHsl(c)[0]; return Math.max(...a) - Math.min(...a) > 8 && h > 174 && h < 292; };
 const noBlue = c => { if (!isBlue(c)) return c; const [h, s, l] = hexHsl(c); return hslHex(h < 232 ? 165 : 300, s, l); };
-// p of the way from a to b (green and pink meet in blue, so the mix is checked too)
-const mixHex = (a, b, p) => { const y = hexRgb(b); return noBlue(rgbHex(hexRgb(a).map((v, i) => v + (y[i] - v) * p))); };
+// p of the way from a to b. Blue only comes out of it if one of them is blue (green and pink would meet in it)
+const mixHex = (a, b, p) => { const y = hexRgb(b), m = rgbHex(hexRgb(a).map((v, i) => v + (y[i] - v) * p)); return isBlue(a) || isBlue(b) ? m : noBlue(m); };
 const hexLum = c => hexRgb(c).reduce((a, v, i) => { v /= 255; return a + [.2126, .7152, .0722][i] * (v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); }, 0);
 const hexRatio = (a, b) => { const x = hexLum(a), y = hexLum(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
 // writing on a coloured button
@@ -145,26 +146,40 @@ const onHex = c => hexRatio('#ffffff', c) >= hexRatio('#141414', c) ? '#ffffff' 
 // than min and keep its colour (all: it may not)
 function legible(c, bg, min, all) {
   let to = hexLum(c) >= hexLum(bg) ? '#ffffff' : '#000000';
-  if (hexRatio(to, bg) < 4.5) to = to === '#ffffff' ? '#000000' : '#ffffff';
+  if (hexRatio(to, bg) < (all ? min : 4.5)) to = to === '#ffffff' ? '#000000' : '#ffffff';
   const want = all ? min : Math.min(min, hexRatio(to, bg) * .72);
-  let o = noBlue(c);
+  let o = c;
   for (let p = .04; hexRatio(o, bg) < want && p < 1.02; p += .04) o = mixHex(c, to, Math.min(1, p));
+  return o;
+}
+// (3.32) how much of the usual fading a colour can take on that background: yellow and orange about a third, as yellow darkened
+// like the others looks gold or olive, and orange brown
+function takesFade(c, bg) {
+  const a = hexRgb(c), warm = (Math.max(...a) - Math.min(...a)) / 255 * Math.max(0, Math.min(1, 1 - (Math.abs(hexHsl(c)[0] - 50) - 20) / 20));
+  return hexLum(bg) < hexLum(c) ? 1 - .65 * warm : 1;
+}
+// writing made quieter: p of the way to the background it's on, as long as it stands out from it by min
+function quiet(c, bg, p, min) {
+  p *= takesFade(c, bg);
+  let o = mixHex(c, bg, p);
+  while (p > 0 && hexRatio(o, bg) < min) { p = Math.max(0, p - .04); o = mixHex(c, bg, p); }
   return o;
 }
 // letters, digits, spaces and ' . ! & - only (codes come from other people), 20 at most
 const ownName = n => { n = [...String(n || '').normalize('NFKC').replace(/[^\p{L}\p{N} '’.!&-]/gu, '').replace(/ +/g, ' ').trim()].slice(0, 20).join('').trim();
   return /[\p{L}\p{N}]/u.test(n) ? n : ''; };
-// a theme as it's used: colours put right, dark or light, the page behind the panels, thin lines, muted writing, and how much room
-// there is between writing and background (1 plenty: see fade()). Null if it isn't one
-function ownFix(o) {
+// a theme with what's worked out from its three colours: say = the writing on the script's own boards (the one picked, moved away
+// from the background if it couldn't be read there), dark or light, the page behind the panels, thin lines, quieter writing, and
+// how much its writing can be faded (1: like any other theme's, see fade()). Null if it isn't one
+function ownShades(o) {
   const hex = c => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c) ? c.toLowerCase() : '';
-  const [b, i, a] = o ? [hex(o.bg), hex(o.ink), hex(o.acc)] : [];
-  if (!b || !i || !a) return null;
-  const bg = noBlue(b), ink = legible(i, bg, 4.5, true), acc = legible(a, bg, 4.5), dark = hexLum(ink) > hexLum(bg);
-  return { n: ownName(o.n), bg, ink, acc, dark, page: mixHex(bg, '#000000', dark ? .4 : .06), rule: mixHex(bg, ink, .2), soft: legible(mixHex(ink, bg, .42), bg, 4),
-    room: Math.max(.3, Math.min(1, (hexRatio(ink, bg) - 3) / 5)) };
+  const [bg, ink, acc] = o ? [hex(o.bg), hex(o.ink), hex(o.acc)] : [];
+  if (!bg || !ink || !acc) return null;
+  const say = legible(ink, bg, 3, true), dark = hexLum(say) > hexLum(bg);
+  return { n: ownName(o.n), bg, ink, acc, say, dark, page: mixHex(bg, '#000000', dark ? .4 : .06), rule: mixHex(bg, dark ? '#ffffff' : '#000000', .2), soft: quiet(ink, bg, .42, 4),
+    room: Math.max(.3, Math.min(1, (hexRatio(say, bg) - 3) / 5)) * takesFade(say, bg) };
 }
-const ownList = () => { const kept = readJson('kdsOwnThemes'), seen = new Set(); return (Array.isArray(kept) ? kept : []).map(o => ownFix(o))
+const ownList = () => { const kept = readJson('kdsOwnThemes'), seen = new Set(); return (Array.isArray(kept) ? kept : []).map(o => ownShades(o))
   .filter(o => o && o.n && !seen.has(o.n.toLowerCase()) && seen.add(o.n.toLowerCase())); };
 const ownThemes = ownList();
 
@@ -319,6 +334,7 @@ const cfg = Object.assign({
   replyPreview: true,   // (2.51) Preview button on Fast Reply
   nightWarm: true,      // (2.51) warmer, dimmer screen in the night hours
   nightWarmLevel: 'light',
+  nightWarmOwn: false,  // (3.32) on my own themes too: they keep the exact colours picked unless this is ticked
   goalLineups: true,    // (2.41) a card with Celtic's team when it's announced, about an hour before kick-off
   quoteAlert: true,     // mark posts that quote me
   links: [],    // your own shortcuts
@@ -389,7 +405,7 @@ const scaleFonts = css => !oldSizes() ? css : css
   .replace(/(font-size:\s*)(\d+(?:\.\d+)?)px/g, (m, a, n) => a + remSize(n))
   .replace(/(\bfont:[^;{}]*?)(\d+(?:\.\d+)?)px/g, (m, a, n) => a + remSize(n));
 // (3.31) what's faded on purpose in a panel (finished games, players who haven't played) is faded less in an own theme whose
-// writing only just stands out, white on Celtic green say, or it couldn't be read
+// writing only just stands out, white on Celtic green say, or it couldn't be read; (3.32) or is yellow or orange (takesFade())
 const fade = css => !ownNow() ? css : css.replace(/opacity:(\.[4-9]\d*)/g, (m, p) => 'opacity:' + (1 - (1 - p) * ownNow().room).toFixed(2));
 // a panel's own style sheet, made to fit the theme (the full-screen boards' and the scoreboard's only need fade())
 const panelCss = css => fade(scaleFonts(css));
@@ -4486,19 +4502,21 @@ function boardPal(own = ownNow()) {
   const light = Object.assign({}, dark, { bg: '#ffffff', card: '#f2f8f4', chip: '#edf5ef', on: '#e3f2e8', me: '#d5eedd',
     foe: '#fbf0d2', line: '#e2ebe5', edge: '#b7d2c0', strong: '#10251a', body: '#1d2a22', soft: '#2f4337', muted: '#5c7064',
     faint: '#8a9a90', hi: '#8a6200', live: '#c62828', good: '#1f7a43', score: '#10251a', scoretext: '#ffd966' });
-  // (3.31) an own theme (or the one being made in the theme maker): every shade from its background P, writing T and links A
+  // (3.31) an own theme: every shade from its background P, writing T and links A
   if (own) {
-    const { bg: P, ink: T, acc: A, dark: D } = own;
+    const { bg: P, say: T, acc: A, dark: D } = own, need = Math.min(4.5, hexRatio(T, P)), W = D ? '#ffffff' : '#000000';
     // a ground a little off the background; where the writing would be too close to it, it's taken the other way
-    const ground = g => { let o = g; for (let p = .08; hexRatio(T, o) < 4.5 && p < 1; p += .08) o = mixHex(g, D ? '#000000' : '#ffffff', p); return o; };
-    const c = ground(mixHex(P, T, D ? .06 : .04)), chip = ground(mixHex(P, T, D ? .1 : .06)), on = ground(mixHex(P, A, .14)),
+    const ground = g => { let o = g; for (let p = .08; hexRatio(T, o) < need && p < 1; p += .08) o = mixHex(g, D ? '#000000' : '#ffffff', p); return o; };
+    const c = ground(mixHex(P, W, D ? .06 : .04)), chip = ground(mixHex(P, W, D ? .1 : .06)), on = ground(mixHex(P, A, .14)),
       me = ground(mixHex(P, A, .22)), foe = ground(mixHex(P, '#e0a030', .2)), score = D ? mixHex(P, '#000000', .55) : mixHex(T, '#000000', .2);
-    // smaller writing, readable on whichever of those it stands out from least
-    const ink = (x, min) => legible(x, [c, chip, on, me, foe].reduce((a, b) => hexRatio(x, b) < hexRatio(x, a) ? b : a, P), min);
-    return Object.assign({}, D ? dark : light, { bg: P, card: c, chip, on, me, foe, line: mixHex(P, T, .12), edge: mixHex(P, A, .45),
-      strong: mixHex(T, D ? '#ffffff' : '#000000', .4), body: T, soft: mixHex(T, P, .1), muted: ink(mixHex(T, P, .32), 4.5), faint: ink(mixHex(T, P, .5), 3),
-      hi: ink(A, 4.5), live: ink(D ? '#ff6b5b' : '#c62828', 4), good: ink(D ? '#7ee29b' : '#1f7a43', 4), acc: A, onacc: onHex(A), score,
-      scoretext: legible(A, score, 4.5), hoopA: A, hoopB: P });
+    // quieter writing is worked out on the one of those it stands out from least (G). Coloured writing goes towards white or black,
+    // whichever is nearer, until it can be read on all of them
+    const all = [P, c, chip, on, me, foe], worst = x => Math.min(...all.map(g => hexRatio(x, g))), G = all.find(g => hexRatio(T, g) === worst(T));
+    const ink = (x, min) => { for (let p = 0; p < 1.02; p += .04) { const o = [W, W === '#000000' ? '#ffffff' : '#000000'].map(to => mixHex(x, to, Math.min(1, p))).find(y => worst(y) >= min); if (o) return o; } return T; };
+    return Object.assign({}, D ? dark : light, { bg: P, card: c, chip, on, me, foe, line: mixHex(P, W, .12), edge: mixHex(P, A, .45),
+      strong: hexRatio(T, G) < 7 ? mixHex(T, W, .4) : T, body: T, soft: quiet(T, G, .1, 4.5), muted: quiet(T, G, .32, 4.5), faint: quiet(T, G, .5, 3),
+      hi: ink(A, 3), live: ink(D ? '#ff6b5b' : '#c62828', 4), good: ink(D ? '#7ee29b' : '#1f7a43', 4), acc: A, onacc: onHex(A), score,
+      scoretext: legible(A, score, 3), hoopA: A, hoopB: P });
   }
   if (current === 'Midnight') return Object.assign({}, dark, { bg: '#1c1c1c', card: '#242424', chip: '#2a2a2a', on: '#2e2a22',
     me: '#3a2f1a', foe: '#303030', line: '#2c2c2c', edge: '#4a4a4a', strong: '#fff', body: '#e8e8e8', soft: '#d6d6d6',
@@ -12600,7 +12618,8 @@ function replyPreview() {
 // ---------- Night reading (2.51) ----------
 // in the night hours (Settings → Night theme From / To, used even with no night theme picked) a see-through layer over the
 // whole page (kds-warm, fixed, pointer-events none): a warm orange multiplied in (blues and greens down) and a little black,
-// "Light" .16 / .06, "Strong" .3 / .14. Checked every minute; Settings nightWarm (on), nightWarmLevel.
+// "Light" .16 / .06, "Strong" .3 / .14. Checked every minute; Settings nightWarm (on), nightWarmLevel. Yellow is gold under it, so
+// (3.32) own themes, whose colours are picked by eye, are left alone unless nightWarmOwn is ticked.
 function warmNow() {
   const mins = t => { const m = String(t || '').match(/^(\d{1,2}):(\d{2})/); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
   const from = mins(cfg.nightFrom || '22:00'), to = mins(cfg.nightTo || '07:00');
@@ -12609,7 +12628,8 @@ function warmNow() {
   return from < to ? now >= from && now < to : now >= from || now < to;
 }
 function warmApply(force) {
-  const on = force || (cfg.nightWarm && warmNow());
+  // (never while the theme maker's open: the colours in it would look wrong)
+  const on = force || (cfg.nightWarm && warmNow() && (cfg.nightWarmOwn || !ownNow()) && !document.querySelector('kds-maker'));
   let el = document.querySelector('kds-warm');
   if (!on) { if (el) el.remove(); return; }
   const [warm, dim] = (force || cfg.nightWarmLevel) === 'strong' ? [0.3, 0.14] : [0.16, 0.06];
@@ -13703,10 +13723,10 @@ function editorOf(ta) {
 // (3.29) the editor's writing box is a little page of its own (an iframe, see-through), so the theme never reached its writing:
 // the forum's near-black words on Classic Night / Midnight / Black. Its own style is put in there (only the body is ever
 // sent, so nothing of it ends up in a post). Colours a poster picks stay. The editor can write its page again, so it's
-// looked at every second (nothing to do once the style is in).
+// looked at every second (nothing to do once the style is in). (3.32) Light own themes too: any colour can be the writing's.
 function editorInk() {
-  if (!themes[current] || !boardsDark()) return;
-  const t = themes[current];
+  const t = themes[current], own = ownNow();
+  if (!t || !(own || boardsDark())) return;
   document.querySelectorAll('.sceditor-container iframe').forEach(f => {
     try {
       const doc = f.contentDocument;
@@ -13714,11 +13734,11 @@ function editorInk() {
       const style = doc.createElement('style');
       style.id = 'kds-ink';
       style.textContent = `html, body { background:transparent !important; }
-        body { color:${t[2]} !important; caret-color:${t[2]} !important; }
+        body { color:${own ? own.say : t[2]} !important; caret-color:${own ? own.say : t[2]} !important; }
         body *:not([style*="color"]):not(font[color]):not(a) { color:inherit !important; }
         body a { color:${t[3]} !important; }
-        body blockquote, body code { background:${t[1]} !important; border-color:#555 !important; }
-        body blockquote cite { border-color:#555 !important; }`;
+        body blockquote, body code { background:${t[1]} !important; border-color:${own ? own.rule : '#555'} !important; }
+        body blockquote cite { border-color:${own ? own.rule : '#555'} !important; }`;
       doc.head.appendChild(style);
     } catch (e) { /* not readable: left as it is */ }
   });
@@ -16447,7 +16467,7 @@ function openSettings() {
       ${settingsThemeCss}
     </style>
     <div class="back"><div class="panel">
-      <div class="head"><b>Settings</b><span>Version 3.31</span></div>
+      <div class="head"><b>Settings</b><span>Version 3.32</span></div>
       <div class="sfind"><input type="text" id="sfind" placeholder="Search settings" autocomplete="off" enterkeyhint="search"><div id="sfindNote" class="note"></div></div>
       <details open><summary>Words</summary>
         <label>Word filter (one per line: word = new word)</label>
@@ -16535,8 +16555,9 @@ function openSettings() {
         <div style="display:flex;gap:8px;align-items:center"><span>From</span>
           <input type="time" id="nightFrom" style="width:auto;margin:0"><span>to</span>
           <input type="time" id="nightTo" style="width:auto;margin:0"></div>
-        <label class="check"><input type="checkbox" id="nightWarm"> Warmer, dimmer screen in these hours (any theme)
+        <label class="check"><input type="checkbox" id="nightWarm"> Warmer, dimmer screen in these hours (colours look more orange)
           <select id="nightWarmLevel" style="width:auto;display:inline-block"><option value="light">Light</option><option value="strong">Strong</option></select></label>
+        <label class="check"><input type="checkbox" id="nightWarmOwn"> On my own themes too (they won't show their exact colours)</label>
         <button type="button" id="testWarm">Try the night screen (10s)</button>
       </details>
       <details><summary>Banner</summary>
@@ -16647,7 +16668,7 @@ function openSettings() {
   })();
   const fields = ['swaps', 'highlights', 'board', 'banner', 'bannerShow', 'night', 'nightFrom', 'nightTo', 'koZone', 'dimLevel', 'nightWarmLevel', 'quoteLines'];
   const ticks = ['noSigs', 'noAvatars', 'tapMedia',
-    'noTapatalk', 'hideMarkRead', 'hideMarkForums', 'hideTopBar', 'oldReactions', 'markMine', 'quoteAlert', 'lastRead', 'collapseLong', 'foldQuotes', 'fixtures', 'crests', 'koHideUk', 'sportPanels', 'goalCeltic', 'goalPicks', 'goalBuzz', 'goalLineups', 'topicScores', 'rangersWatch', 'drafts', 'mentions', 'goalMarkers', 'quoteBit', 'multiQuote', 'predict', 'motm', 'playerThreads', 'fabScore', 'viewer', 'playerCards', 'swipePages', 'tvChannel', 'livePosts', 'catchUp', 'dimPics', 'bookmarksNew', 'unreadJump', 'ignoreThreads', 'peek', 'playerLinks', 'forumSwitch', 'watchThreads', 'ratings', 'replyPreview', 'nightWarm'];
+    'noTapatalk', 'hideMarkRead', 'hideMarkForums', 'hideTopBar', 'oldReactions', 'markMine', 'quoteAlert', 'lastRead', 'collapseLong', 'foldQuotes', 'fixtures', 'crests', 'koHideUk', 'sportPanels', 'goalCeltic', 'goalPicks', 'goalBuzz', 'goalLineups', 'topicScores', 'rangersWatch', 'drafts', 'mentions', 'goalMarkers', 'quoteBit', 'multiQuote', 'predict', 'motm', 'playerThreads', 'fabScore', 'viewer', 'playerCards', 'swipePages', 'tvChannel', 'livePosts', 'catchUp', 'dimPics', 'bookmarksNew', 'unreadJump', 'ignoreThreads', 'peek', 'playerLinks', 'forumSwitch', 'watchThreads', 'ratings', 'replyPreview', 'nightWarm', 'nightWarmOwn'];
   [['', 'Off'], ...names.filter(n => n !== 'Original').map(n => [n, n])].forEach(([value, words]) => {
     const o = document.createElement('option');
     o.value = value;
@@ -16822,16 +16843,35 @@ function openSettings() {
   document.body.appendChild(host);
 }
 
-// ---------- Theme maker (3.31) ----------
+// ---------- Theme maker (3.31, redone in 3.32) ----------
 // Settings → Own themes, or "Make your own…" at the end of either Choose a theme list. Three colours (background, writing, links and
-// buttons), each set with three sliders drawn here (Firefox's own colour picker on phones only has a few fixed colours); the blues
-// are left out of the Colour slider. The whole board is drawn in the colours being made, as they'll be used (ownFix: a line under
-// the sample says when the writing had to be moved away from the background). A theme is shared as a code, kds-Paradise-0c3a27-eafff2-ffd54a
-// (no colon: ":P" is a smiley); one posted on the forum is read with other words round it. Saving puts the theme on straight away.
-// What's on the board is kept in sessionStorage kdsMaker until it's saved, so a tap outside doesn't lose it.
+// buttons): tap one, then a ready-made colour, or set it with the sliders (drawn here: Firefox's own colour picker on phones only has
+// a few fixed colours). Any colour at all, shown exactly as picked; a line under the sample says when it'd be hard to read.
+// The user on 3.31: yellow writing "barely looked yellow, more gold", "the whole page keeps changing colour as you edit". So only the
+// sample changes now, and it stays on screen while the rest scrolls; the board keeps the colours of the theme in use. The night
+// screen's orange tint is lifted while it's open, and left off own themes (warmApply): yellow is gold under it.
+// A theme is shared as a code, kds-Paradise-0c3a27-eafff2-ffd54a (no colon: ":P" is a smiley); one posted on the forum is read with
+// other words round it. Saving puts the theme on straight away. What's on the board is kept in sessionStorage kdsMaker until it's
+// saved, so a tap outside doesn't lose it.
 const makerFrom = { Original: ['#ffffff', '#10251a', '#018749'], Midnight: ['#1c1c1c', '#e8e8e8', '#ffb347'],
   Black: ['#111111', '#d0d0d0', '#4ade80'], Sepia: ['#fbf5e6', '#3b2f20', '#8a4b08'] };
 const makerKeys = ['bg', 'ink', 'acc'];
+// the ready-made colours, eight to a row
+const makerHues = ['grey', 'red', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink'];
+const makerSwatches = {
+  Pale: ['#ffffff', '#ffd9d9', '#ffe4c4', '#fff8b8', '#d2f5dc', '#d3e5ff', '#e6daff', '#ffd6eb'],
+  Bright: ['#c8c8c8', '#ff5252', '#ff9d2e', '#fff200', '#3ddc84', '#4da3ff', '#ab73ff', '#ff70b8'],
+  Deep: ['#707070', '#c8181e', '#cc5f00', '#b38f00', '#018749', '#1657c4', '#6d2cc0', '#bf1a70'],
+  Dark: ['#141414', '#3d1013', '#3f2410', '#352d08', '#0c3a27', '#0f264d', '#271442', '#3f102b'] };
+// the Colour slider: these hues evenly spaced, 20 steps between them. Orange and yellow, only slivers of the rainbow, get more room
+const makerRainbow = [0, 30, 48, 60, 78, 120, 165, 190, 215, 240, 270, 300, 330, 360];
+const makerHue = v => { const i = Math.min(makerRainbow.length - 2, Math.floor(v / 20)); return makerRainbow[i] + (makerRainbow[i + 1] - makerRainbow[i]) * (v / 20 - i); };
+const makerSpot = h => { const i = Math.max(0, makerRainbow.findIndex(x => x >= h) - 1); return (i + (h - makerRainbow[i]) / (makerRainbow[i + 1] - makerRainbow[i])) * 20; };
+// hue 0-360, strength and brightness 0-100 (all the way up for both is the pure colour)
+function hsbHex(h, s, b) {
+  const f = n => { const k = (n + h / 60) % 6; return b * 2.55 * (1 - s / 100 * Math.max(0, Math.min(k, 4 - k, 1))); };
+  return rgbHex([f(5), f(3), f(1)]);
+}
 const ownCode = o => 'kds-' + o.n + '-' + makerKeys.map(k => o[k].slice(1)).join('-');
 function ownRead(words) {   // (a phone or the forum may have turned the dashes into – or —)
   const m = String(words).match(/kds\s*[-–—:]\s*([^\n]{0,40}?)\s*[-–—]\s*#?([0-9a-f]{6})\s*[-–—]\s*#?([0-9a-f]{6})\s*[-–—]\s*#?([0-9a-f]{6})(?![0-9a-z]|\s*[-–—]\s*[0-9a-f]{6}(?![0-9a-z]))/i);
@@ -16847,11 +16887,9 @@ function ownMoved(old, now) {
 function openMaker() {
   const saved = ownList();
   const isOwn = n => saved.find(o => o.n === n);
-  // the Colour slider: 0-165 (red to green), then 300-360 (pink back to red)
-  const hue = v => v <= 165 ? v : v + 135;
-  const slot = h => h <= 165 ? h : h >= 300 ? h - 135 : h < 232 ? 165 : 166;
-  // a colour as the sliders have it. A grey has no hue: green, for when it's given some strength
-  const dial = hex => { const [h, d, l] = hexHsl(hex); return { hex, v: d ? slot(h) : 150, s: d * 100, l: l * 100 }; };
+  // a colour with its places on the sliders. A grey keeps the hue it had (was), else it gets green's
+  const dial = (hex, was) => { const a = hexRgb(hex), top = Math.max(...a), d = top - Math.min(...a);
+    return { hex, h: d ? hexHsl(hex)[0] : was ? was.h : 140, s: top ? d / top * 100 : 0, b: top / 2.55 }; };
   // st: base = the theme it started from, new = colours changed since, n = the name as typed, pick = the colour being changed
   let st;
   const start = base => {
@@ -16860,115 +16898,134 @@ function openMaker() {
     makerKeys.forEach((k, i) => { st.c[k] = dial(c[i]); });
   };
   const kept = (() => { try { return JSON.parse(sessionStorage.getItem('kdsMaker')); } catch (e) { return null; } })();
-  const whole = c => c && ['v', 's', 'l'].every(k => c[k] >= 0) && ownFix({ bg: c.hex, ink: '#000000', acc: '#000000' });
-  if (kept && kept.c && makerKeys.includes(kept.pick) && (Object.keys(makerFrom).includes(kept.base) || isOwn(kept.base)) && makerKeys.every(k => whole(kept.c[k]))) st = kept;
-  else start(isOwn(chosen) || makerFrom[chosen] ? chosen : 'Original');
+  const whole = c => c && makerKeys.every(k => c[k]) && ownShades({ bg: c.bg.hex, ink: c.ink.hex, acc: c.acc.hex });
+  if (kept && whole(kept.c) && makerKeys.includes(kept.pick) && (Object.keys(makerFrom).includes(kept.base) || isOwn(kept.base))) {
+    st = { base: kept.base, new: !!kept.new, n: String(kept.n || ''), pick: kept.pick, c: {} };
+    // (one left from 3.31 had other sliders: just its colours)
+    makerKeys.forEach(k => { const { hex, h, s, b } = kept.c[k]; st.c[k] = [h / 3.6, s, b].every(x => x >= 0 && x <= 100) ? { hex: hex.toLowerCase(), h, s, b } : dial(hex.toLowerCase()); });
+  } else start(isOwn(chosen) || makerFrom[chosen] ? chosen : 'Original');
 
   const { host, root, q } = openBoard('kds-maker', 'Make your own theme', `
+    .back { padding:0 12px 12px; }
+    .board { margin:12px auto 0; overflow:clip; }   /* not hidden: the sample couldn't stick */
     * { box-sizing:border-box; }
-    .in { padding:8px 14px 14px; font:14px/1.35 sans-serif; color:var(--k-body); }
-    .lab { font-size:12px; color:var(--k-muted); margin:12px 0 6px; display:flex; justify-content:space-between; align-items:center; gap:8px; }
-    .lab:first-child { margin-top:2px; }
-    .note { font-size:12px; color:var(--k-muted); margin:0 0 8px; }
-    .two { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
-    select, input[type=text] { width:100%; min-width:0; height:40px; padding:0 10px; margin:0; font:15px sans-serif; color:var(--k-strong); -webkit-text-fill-color:currentColor;
+    .in { padding:0 14px 14px; font:14px/1.35 sans-serif; color:var(--k-body); }
+    .lab { font-size:12px; color:var(--k-muted); margin:14px 0 6px; display:flex; justify-content:space-between; align-items:center; gap:8px; }
+    .note { font-size:12px; color:var(--k-muted); margin:8px 0; }
+    .two { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:8px; }
+    .two label { min-width:0; font-size:12px; color:var(--k-muted); }
+    select, input[type=text] { width:100%; min-width:0; height:38px; padding:0 10px; margin:4px 0 0; font:15px sans-serif; color:var(--k-strong); -webkit-text-fill-color:currentColor;
       background:var(--k-card); border:1px solid var(--k-edge); border-radius:8px; }
     input[type=text]::placeholder { color:var(--k-muted); -webkit-text-fill-color:var(--k-muted); opacity:1; }
     button { font:14px sans-serif; color:var(--k-strong); -webkit-text-fill-color:currentColor; background:var(--k-card); border:1px solid var(--k-edge); border-radius:9px; padding:10px 6px; margin:0;
       cursor:pointer; touch-action:manipulation; -webkit-tap-highlight-color:transparent; }
+    .top { position:sticky; top:0; z-index:2; margin:0 -14px; padding:10px 14px 8px; background:var(--k-bg); }
+    @media (max-height:600px) { .top { position:static; } }
+    .samp { background:var(--bg); color:var(--ink); border:1px solid var(--k-edge); border-radius:10px; padding:8px 10px 10px; }
+    .samp b { color:var(--acc); font-size:15px; }
+    .samp i, .samp u { font-style:normal; color:var(--acc); }
+    .by, .foot { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+    .by { font-size:12px; margin:2px 0 7px; }
+    .q { color:var(--soft); }
+    .post { border:2px solid var(--thin); border-radius:8px; padding:7px 9px 8px; font-size:15px; }
+    .post div { border-left:3px solid var(--thin); padding:2px 9px; margin-bottom:6px; font-size:13px; }
+    .foot { margin-top:8px; font-size:13px; }
+    .foot span span, .foot .on { display:inline-block; min-width:30px; padding:4px 0; margin-left:5px; text-align:center; color:var(--acc); border:1px solid var(--thin); border-radius:6px; }
+    .foot .on { background:var(--acc); color:var(--onacc); border-color:var(--acc); }
+    .foot > .on { padding:4px 12px; margin:0; }
+    .say { font-size:12px; margin-top:6px; min-height:17px; }
+    .good { color:var(--k-good); } .bad { color:var(--k-live); }
     .cols { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px; }
-    .col { border:2px solid var(--k-line); border-radius:10px; padding:6px 3px 7px; font-size:12px; line-height:1.25; color:var(--k-soft); }
-    .col i { display:block; height:38px; border-radius:7px; margin:0 3px 6px; border:1px solid var(--k-line); }
+    .col { border:2px solid var(--k-line); border-radius:10px; padding:5px 3px 6px; font-size:12px; line-height:1.25; color:var(--k-soft); }
+    .col i { display:block; height:26px; border-radius:6px; margin:0 3px 5px; border:1px solid var(--k-edge); }
     .col.on { border-color:var(--k-acc); color:var(--k-strong); font-weight:bold; }
-    .sl { display:grid; grid-template-columns:76px minmax(0, 1fr); align-items:center; gap:8px; font-size:13px; color:var(--k-soft); margin:6px 0; }
-    .sl:first-child { margin-top:10px; }
+    .sw { display:grid; grid-template-columns:repeat(8, minmax(0, 1fr)); gap:5px; margin:10px 0 6px; }
+    .sw button { height:29px; padding:0; border-radius:6px; }
+    .sw .on { outline:2px solid var(--k-strong); outline-offset:1px; }
+    .sl { display:grid; grid-template-columns:72px minmax(0, 1fr); align-items:center; gap:8px; font-size:13px; color:var(--k-soft); margin:3px 0; }
     input[type=range] { -webkit-appearance:none; appearance:none; width:100%; height:32px; margin:0; padding:0; border:0; background:none; cursor:pointer; touch-action:pan-y; }
     input[type=range]:focus-visible { outline:2px solid var(--k-acc); outline-offset:1px; border-radius:8px; }
-    input[type=range]::-webkit-slider-runnable-track { height:16px; border-radius:8px; border:1px solid #0006; box-sizing:border-box; background:var(--g); }
-    input[type=range]::-moz-range-track { height:16px; border-radius:8px; border:1px solid #0006; box-sizing:border-box; background:var(--g); }
-    input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; width:26px; height:26px; margin-top:-6px; border-radius:50%; background:#fff; border:3px solid #141414; box-sizing:border-box; }
-    input[type=range]::-moz-range-thumb { width:26px; height:26px; border-radius:50%; background:#fff; border:3px solid #141414; box-sizing:border-box; }
-    .samp { border:1px solid var(--k-line); border-radius:10px; padding:4px 10px 10px; background:var(--k-bg); }
-    .topic { padding:7px 2px 9px; }
-    .topic b { color:var(--k-acc); font-size:14px; }
-    .topic div { display:flex; justify-content:space-between; gap:8px; margin-top:3px; font-size:12px; color:var(--soft); }
-    .post { border:1px solid var(--k-edge); border-radius:8px; padding:10px 11px; line-height:1.45; }
-    .post div { border-left:3px solid var(--k-acc); border-radius:0 6px 6px 0; background:var(--k-card); padding:6px 9px; margin-bottom:8px; font-size:13px; }
-    .post u { color:var(--k-acc); }
-    .say { font-size:12px; margin-top:8px; }
-    .good { color:var(--k-good); } .bad { color:var(--k-live); }
+    input[type=range]::-webkit-slider-runnable-track { height:16px; border-radius:8px; border:1px solid #0006; box-sizing:border-box; background:var(--g) border-box; }
+    input[type=range]::-moz-range-track { height:16px; border-radius:8px; border:1px solid #0006; box-sizing:border-box; background:var(--g) border-box; }
+    input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; width:26px; height:26px; margin-top:-6px; border-radius:50%; background:var(--now); border:3px solid #fff; box-shadow:0 0 0 2px #141414; box-sizing:border-box; }
+    input[type=range]::-moz-range-thumb { width:26px; height:26px; border-radius:50%; background:var(--now); border:3px solid #fff; box-shadow:0 0 0 2px #141414; box-sizing:border-box; }
     .code { font:13px/1.5 monospace; overflow-wrap:anywhere; background:var(--k-card); border:1px dashed var(--k-edge); border-radius:8px; padding:8px 10px; color:var(--k-strong); user-select:all; -webkit-user-select:all; }
     #copy { padding:4px 12px; font-size:13px; }
-    .btns { display:flex; gap:8px; margin-top:12px; }
+    .btns { display:flex; gap:8px; margin-top:10px; }
     .btns button { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; }
     .go { background:var(--k-acc); color:var(--k-onacc); border-color:var(--k-acc); font-weight:bold; }
-    .paste { margin-top:10px; }
+    .paste { margin-top:6px; }
     #del { width:100%; margin-top:8px; }
     [hidden] { display:none !important; }`, `<div class="in">
       ${modernLook() ? '' : `<div class="note">Your own themes use the forum's normal layout, like Original, not ${moreEsc(chosen)}'s.</div>`}
-      <div class="lab">Start from, and give it a name</div>
-      <div class="two"><select id="base" aria-label="Start from"></select>
-        <input type="text" id="name" maxlength="20" placeholder="Name" aria-label="Name" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="done"></div>
-      <div class="lab">Tap a colour to change it</div>
+      ${cfg.nightWarm && cfg.nightWarmOwn && warmNow() ? '<div class="note">The night screen makes colours more orange, so it\'s off while this is open.</div>' : ''}
+      <div class="two"><label>Start from<select id="base"></select></label>
+        <label>Name<input type="text" id="name" maxlength="20" placeholder="My theme" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="done"></label></div>
+      <div class="top"><div class="samp" role="img" aria-label="A topic and a post in these colours"><b>Best away day you've had?</b>
+          <div class="by"><span>by <i>a made-up poster · 2h ago</i></span><span class="q">48 · 1.2K</span></div>
+          <div class="post"><div>Anyone else fancy the early bus?</div>Aye, count me in. <u>Tickets are here</u></div>
+          <div class="foot"><span class="on">Post reply</span><span><span class="on">1</span><span>2</span><span>3</span></span></div></div>
+        <div class="say" id="read" role="status"></div></div>
       <div class="cols"><button type="button" class="col" data-c="bg"><i></i>Background</button><button type="button" class="col" data-c="ink"><i></i>Writing</button><button type="button" class="col" data-c="acc"><i></i>Links, buttons</button></div>
-      <div><label class="sl">Colour<input type="range" id="v" min="0" max="225"></label>
+      <div class="sw" role="group" aria-label="Ready-made colours">${Object.entries(makerSwatches).map(([row, list]) => list.map((c, i) =>
+        `<button type="button" data-hex="${c}" style="background:${c}" aria-label="${row} ${makerHues[i]}"></button>`).join('')).join('')}</div>
+      <div id="sliders"><label class="sl">Colour<input type="range" id="h" min="0" max="${(makerRainbow.length - 1) * 20}"></label>
         <label class="sl">Strength<input type="range" id="s" min="0" max="100"></label>
-        <label class="sl">Dark / light<input type="range" id="l" min="0" max="100"></label></div>
-      <div class="lab">How it looks</div>
-      <div class="samp"><div class="topic"><b>Best away day you've had?</b><div><span>by a made-up poster · 2h ago</span><span>48 · 1.2K</span></div></div>
-        <div class="post"><div>Anyone else fancy the early bus?</div>Aye, count me in. <u>Tickets are here</u>.</div></div>
-      <div class="say" id="read" role="status"></div>
-      <div class="lab"><span>Share it: post this code for others to add</span><button type="button" id="copy">Copy</button></div>
-      <div class="code" id="code"></div>
+        <label class="sl">Brightness<input type="range" id="b" min="0" max="100"></label></div>
       <div class="btns"><button type="button" id="other">Add from a code</button><button type="button" id="save" class="go">Save theme</button></div>
       <div class="paste" hidden><input type="text" id="paste" placeholder="Paste the code here" aria-label="Theme code" autocomplete="off" autocapitalize="off" spellcheck="false">
         <div class="say" id="told" role="status"></div></div>
       <button type="button" id="del" hidden></button>
-    </div>`);
+      <div class="lab"><span>Share it: post this code for others to add</span><button type="button" id="copy">Copy</button></div>
+      <div class="code" id="code"></div>
+    </div>`, () => setTimeout(() => warmApply()));
+  host.style.colorScheme = boardsDark() ? 'dark' : 'light';
 
   const base = q('#base'), name = q('#name');
   const add = (value, words) => { const o = document.createElement('option'); o.value = value; o.textContent = words; base.appendChild(o); };
-  add('', 'Start from…');
+  add('', 'Pick a theme…');
   [...Object.keys(makerFrom), ...saved.map(o => o.n)].forEach(n => add(n, n));
   base.options[0].disabled = true;
 
   // the theme as it would be saved: a built-in one's name gets a 2, no name is My theme
   const made = () => {
-    const o = ownFix({ n: st.n, bg: st.c.bg.hex, ink: st.c.ink.hex, acc: st.c.acc.hex });
+    const o = ownShades({ n: st.n, bg: st.c.bg.hex, ink: st.c.ink.hex, acc: st.c.acc.hex });
     o.n = o.n || 'My theme';
     while (builtIn.some(n => n.toLowerCase() === o.n.toLowerCase())) o.n = ownName(o.n.slice(0, 18) + ' 2');
     return o;
   };
   const same = (a, b) => a.toLowerCase() === b.toLowerCase();
   const track = stops => 'linear-gradient(90deg,' + stops.map(([c, at]) => `${c} calc(13px + (100% - 26px) * ${at.toFixed(4)})`).join(',') + ')';
-  const hues = [];
-  for (let v = 0; v <= 225; v += 15) { hues.push([`hsl(${hue(v)} 90% 50%)`, v / 225]); if (v === 165) hues.push([`hsl(300 90% 50%)`, v / 225]); }
-  q('#v').style.setProperty('--g', track(hues));
+  // white, black, grey and the like hardly change with the Colour slider, so they take the pure colour that's on it. For the rest it
+  // shows the colours as they'll come out: dark ones for a dark colour, or yellow would be there and olive what you got
+  const vivid = c => { const a = hexRgb(c.hex); return Math.max(...a) - Math.min(...a) < 30 ? [100, 100] : [c.s, c.b]; };
+  const spots = Array.from({ length: (makerRainbow.length - 1) * 4 + 1 }, (_, i) => i * 5);
 
   function draw(typed) {
-    const o = made(), c = st.c[st.pick], raw = k => noBlue(st.c[k].hex);
-    Object.entries(boardPal(o)).forEach(([k, v]) => host.style.setProperty('--k-' + k, v));
-    host.style.setProperty('--soft', o.soft);
-    host.style.colorScheme = o.dark ? 'dark' : 'light';
-    root.querySelectorAll('.col').forEach(b => {
-      const k = b.dataset.c;
-      b.classList.toggle('on', k === st.pick);
-      b.setAttribute('aria-pressed', k === st.pick);
-      b.firstChild.style.background = o[k];
+    const o = made(), c = st.c[st.pick];
+    Object.entries({ bg: o.bg, ink: o.ink, acc: o.acc, soft: o.soft, thin: mixHex(o.bg, o.acc, .334), onacc: onHex(o.acc) }).forEach(([k, v]) => q('.samp').style.setProperty('--' + k, v));
+    root.querySelectorAll('.col, .sw button').forEach(b => {
+      const k = b.dataset.c, on = k ? k === st.pick : b.dataset.hex === c.hex;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on);
+      if (k) b.firstChild.style.background = o[k];
     });
-    ['v', 's', 'l'].forEach(k => { q('#' + k).value = c[k]; });
-    const mid = Math.max(25, Math.min(75, c.l)) / 100, h = hue(c.v);
-    q('#s').style.setProperty('--g', track([[hslHex(h, 0, mid), 0], [hslHex(h, 1, mid), 1]]));
-    q('#l').style.setProperty('--g', track([['#000000', 0], [hslHex(h, c.s / 100, .5), .5], ['#ffffff', 1]]));
+    q('#h').value = makerSpot(c.h);
+    ['s', 'b'].forEach(k => { q('#' + k).value = c[k]; });
+    q('#sliders').style.setProperty('--now', c.hex);
+    q('#h').style.setProperty('--g', track(spots.map(v => [hsbHex(makerHue(v), ...vivid(c)), v / spots[spots.length - 1]])));
+    q('#s').style.setProperty('--g', track([[hsbHex(c.h, 0, c.b), 0], [hsbHex(c.h, 100, c.b), 1]]));
+    q('#b').style.setProperty('--g', track([['#000000', 0], [hsbHex(c.h, c.s, 100), 1]]));
     base.value = st.new ? '' : st.base;
     if (!typed) name.value = st.n;
-    // what had to be moved to be readable (a change too small to see isn't mentioned)
-    const moved = k => hexRgb(o[k]).every((v, i) => Math.abs(v - hexRgb(raw(k))[i]) < 20) ? '' : hexLum(o[k]) > hexLum(raw(k)) ? 'lighter' : 'darker';
-    const w = moved('ink'), a = moved('acc'), read = q('#read');
-    const close = !w && !a && (hexRatio(o.ink, o.bg) < 6 || hexRatio(o.acc, o.bg) < 4);
-    read.className = 'say ' + (w || a ? 'bad' : close ? '' : 'good');
-    read.textContent = close ? 'You can read it, but a darker or a lighter background would be easier on the eyes.' : !w && !a ? '✓ Easy to read' : w && w === a ? `The writing and the links were too close to the background, so they're shown ${w}.`
-      : [w && `The writing was too close to the background, so it's shown ${w}.`, a && `The links were too close to the background, so they're shown ${a}.`].filter(Boolean).join(' ');
+    // hard to read: what would help, a change to the one that isn't being set now (links go by the background, as it's the writing's too)
+    const side = x => hexRatio(x, '#ffffff') > hexRatio(x, '#000000');   // white stands out from it more than black does
+    const w = hexRatio(o.ink, o.bg), a = hexRatio(o.acc, o.bg), read = q('#read');
+    const bad = w < 3 || a < 2, words = w < 4.5 ? 'ard to read: try ' + (st.pick === 'bg' ? (side(o.bg) ? 'lighter' : 'darker') + ' writing' : 'a ' + (side(o.ink) ? 'lighter' : 'darker') + ' background')
+      : a < 3 ? 'ard to see the links: try ' + (side(o.bg) ? 'lighter' : 'darker') + ' ones' : '';
+    read.className = 'say ' + (!words ? 'good' : bad ? 'bad' : '');
+    const told = !words ? '✓ Easy to read' : (bad ? 'H' : 'A bit h') + words;
+    if (read.textContent !== told) read.textContent = told;
     q('#code').textContent = ownCode(o);
     const editing = isOwn(st.base);
     q('#save').textContent = editing && same(editing.n, o.n) ? 'Save changes' : 'Save theme';
@@ -16980,14 +17037,13 @@ function openMaker() {
   base.onchange = () => { start(base.value); draw(); };
   name.oninput = () => { st.n = name.value; draw(true); };
   root.querySelectorAll('.col').forEach(b => { b.onclick = () => { st.pick = b.dataset.c; draw(); }; });
-  ['v', 's', 'l'].forEach(k => {
+  root.querySelectorAll('.sw button').forEach(b => { b.onclick = () => { st.c[st.pick] = dial(b.dataset.hex, st.c[st.pick]); st.new = true; draw(); }; });
+  ['h', 's', 'b'].forEach(k => {
     q('#' + k).oninput = e => {
       const c = st.c[st.pick];
-      c[k] = +e.target.value;
-      // white, black and grey don't show a colour however it's moved: they're given some
-      if (k === 'v' && c.s < 8) c.s = 50;
-      if (k !== 'l') c.l = c.l > 97 ? 92 : c.l < 5 ? 10 : c.l;
-      c.hex = noBlue(hslHex(hue(c.v), c.s / 100, c.l / 100));
+      if (k === 'h') [c.s, c.b] = vivid(c);
+      c[k] = k === 'h' ? makerHue(+e.target.value) : +e.target.value;
+      c.hex = hsbHex(c.h, c.s, c.b);
       st.new = true;
       draw();
     };
@@ -17022,7 +17078,6 @@ function openMaker() {
     told.className = 'say bad';
     if (!words) told.textContent = '';
     else if (!o) told.textContent = 'That isn\'t a whole theme code. One looks like kds-Paradise-0c3a27-eafff2-ffd54a.';
-    else if (makerKeys.some(k => isBlue(o[k]))) told.textContent = 'There\'s blue in that one, so it can\'t be added.';
     else {
       st = { base: 'Original', new: true, n: o.n, pick: st.pick, c: {} };
       makerKeys.forEach(k => { st.c[k] = dial(o[k]); });
@@ -17036,6 +17091,8 @@ function openMaker() {
     catch (e) { alert('Could not save it: the browser has no room left for this site.'); return false; } };
   q('#save').onclick = () => {
     const o = made(), list = ownList(), i = list.findIndex(x => same(x.n, o.n));
+    const lost = hexRatio(o.ink, o.bg) < 2 ? 'writing' : hexRatio(o.acc, o.bg) < 1.5 ? 'links' : '';
+    if (lost && !confirm('You\'ll hardly see the ' + lost + ' on that background. Save it anyway?')) return;
     if (i >= 0 && !same(st.base, list[i].n) && !confirm('You already have a theme called ' + list[i].n + '. Replace it?')) return;
     if (i < 0 && list.length >= 20) return alert('That\'s 20 themes, the most it keeps. To delete one, pick it under Start from.');
     const old = i < 0 ? '' : list[i].n;
@@ -17057,6 +17114,7 @@ function openMaker() {
   };
   draw();
   document.body.appendChild(host);
+  warmApply();
 }
 
 // the forum's account panel (profile, messages, notifications, display mode, log out), which its
@@ -18488,7 +18546,7 @@ window.addEventListener('scroll', queueKeepOnScreen, { passive: true });
 window.addEventListener('resize', queueKeepOnScreen);
 
 // ---------- Themes ----------
-// the link colour, see-through (p of it), for thin edges. An own theme's is mixed with its background instead: noBlue looks at it then
+// the link colour, see-through (p of it), for thin edges. An own theme's is mixed with its background instead: mixHex keeps it off blue
 const thinAcc = p => ownNow() ? mixHex(themes[current][1], themes[current][3], p) : themes[current][3] + Math.round(p * 255).toString(16).padStart(2, '0');
 const pageElements = () => [...document.querySelectorAll('body *')]
   .filter(el => !toggle.contains(el) && el !== bar && !bar.contains(el));
@@ -18893,7 +18951,7 @@ fixes.textContent = `
   /* (2.76, the user: "no one really cares") a post's edit notice is just its "Last edited by ..." line: no box, no
      "Show full history" (it showed nothing), its empty history box hidden */
   .post .post-edit-history-notice { border:0 !important; background:none !important; box-shadow:none !important;
-    padding:2px 0 !important; margin:4px 0 !important; font-size:.85em !important; line-height:1.35 !important; opacity:.75; }
+    padding:2px 0 !important; margin:4px 0 !important; font-size:.85em !important; line-height:1.35 !important; ${fade('opacity:.75')}; }
   /* (3.11) a quote cut by the script (or opened out) stays free of the forum's own fold, whenever the forum's JS adds it: it often
      comes after ours, which left two "Show full quote" on top of each other and a gap (inline styles still win) */
   body blockquote:is([data-kds-qlong], [data-kds-qfree="1"]) > .blockquote-readmore:not(#x) { display:none !important; }
@@ -18997,7 +19055,7 @@ if (modernLook()) fixes.textContent += `
   .topic-overview-meta { display:flex !important; flex-wrap:wrap !important; gap:0 !important; margin:0 !important; padding:0 !important; }
   .topic-overview-meta .topic-overview-chip { background:none !important; border:0 !important; box-shadow:none !important;
     padding:0 !important; margin:0 !important; min-height:0 !important; height:auto !important; font-size:12px !important;
-    line-height:1.4 !important; opacity:.75; border-radius:0 !important; }
+    line-height:1.4 !important; ${fade('opacity:.75')}; border-radius:0 !important; }
   .topic-overview-meta .topic-overview-chip > i.icon { display:none !important; }
   .topic-overview-meta .topic-overview-chip:not(:has(.fa-lock)).topic-overview-state { display:none !important; }
   .topic-overview-meta .topic-overview-chip:not(.hide) ~ .topic-overview-chip:not(.hide)::before { content:"·"; margin:0 6px; }
