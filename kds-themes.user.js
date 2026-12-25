@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Kerrydale Street themes
 // @namespace    kds-themes
-// @version      3.34
+// @version      3.35
 // @description  Themes, taskbar, filters and scoreboard for Kerrydale Street
 // @match        https://kerrydalestreet.co.uk/*
 // @match        https://www.kerrydalestreet.co.uk/*
@@ -165,6 +165,11 @@ function quiet(c, bg, p, min) {
   while (p > 0 && hexRatio(o, bg) < min) { p = Math.max(0, p - .04); o = mixHex(c, bg, p); }
   return o;
 }
+// how different two colours look (OKLab: 0 the same, about .1 two greens, 1 black and white)
+const labOf = c => { const [r, g, b] = hexRgb(c).map(v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4),
+  [l, m, s] = [[.4122, .5363, .0515], [.2119, .6807, .1074], [.0883, .2817, .63]].map(k => Math.cbrt(k[0] * r + k[1] * g + k[2] * b));
+  return [.2105 * l + .7936 * m - .0041 * s, 1.978 * l - 2.4286 * m + .4506 * s, .0259 * l + .7828 * m - .8087 * s]; };
+const farApart = (a, b) => { const x = labOf(a), y = labOf(b); return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]); };
 // letters, digits, spaces and ' . ! & - only (codes come from other people), 20 at most
 const ownName = n => { n = [...String(n || '').normalize('NFKC').replace(/[^\p{L}\p{N} '’.!&-]/gu, '').replace(/ +/g, ' ').trim()].slice(0, 20).join('').trim();
   return /[\p{L}\p{N}]/u.test(n) ? n : ''; };
@@ -260,6 +265,27 @@ const themeGreen = () => (ownNow() || {}).acc || '#018749';
 // one step off, so paint() can tell those buttons from the forum's white boxes when the links are white
 const forumGreen = () => ownNow() ? ownNow().acc.replace(/..$/, b => (parseInt(b, 16) ^ 1).toString(16).padStart(2, '0')) : '#358639';
 const onForumGreen = () => ownNow() ? onHex(ownNow().acc) : '#fff';
+// (3.35) Mods' names (a.username-coloured; the forum gives them #00AA00 or #009900, and a lighter green for its dark mode) stay green on
+// every theme, as on Original, made dark or light enough to read there; the themes used to paint them like everyone else's. Where the
+// links are green too (Green & White, Black, an own theme with green links) the other posters' names take the writing colour instead,
+// and if the writing's green as well the mods' go gold: the first pair that's easily told apart. A group with another colour keeps its own.
+let nameInk;
+function nameInks() {
+  if (nameInk) return nameInk;
+  const [, bg, ink, link] = themes[current], fit = c => legible(noBlue(c), bg, 4.5);
+  const [green, gold] = (darkTheme() ? ['#4ac34a', '#ffcf4a'] : ['#00aa00', '#a86400']).map(fit);
+  const pairs = [[green, link], [green, ink], [gold, link], [gold, ink]].map(p => [...p, farApart(...p)]);
+  const [mod, all] = pairs.find(p => p[2] >= .18) || pairs.sort((a, b) => b[2] - a[2])[0];
+  return nameInk = { mod, all, of: a => {
+    const c = ['-' + (darkTheme() ? 'dark' : 'light'), '', '-dark'].map(k => a.style.getPropertyValue('--username-color' + k).trim()).find(Boolean) || '';
+    const own = /^#[0-9a-f]{6}$/i.test(c) && fit(c.toLowerCase());
+    return own && farApart(own, green) >= .18 && farApart(own, all) >= .18 ? own : mod; } };
+}
+// (the second one is the name on a mod's own profile page)
+const modName = '.username-coloured, .edit-username-span[style*="--username-color"]';
+// a poster's name in a piece of the page, a mod's or not
+const nameLink = box => box && box.querySelector('a.username, a.username-coloured');
+const nameWords = box => { const a = box && box.querySelector('.username, .username-coloured'); return a ? a.textContent.trim() : ''; };
 // themes that swap the title for the old banner and change the layout
 const oldLook = () => current === 'Retro' || current === 'Classic';
 // Classic on a wide screen (or desktop mode) sits in a bordered box like the old board
@@ -669,6 +695,73 @@ const retroCss = `
     { background-color:#aed8a8 !important; }
 `;
 
+// (3.35, the user: "clean up the retro theme at the top and bottom of the topic lists with similar rules to the others and any other
+// pages that needs it ... make sure avatars are centered properly on each page") Retro alone. The tidy layout is the others'
+// (modernLook); this keeps it looking like the old board: square, grey, thin #999 lines, links underlined but not buttons
+const retroTidyCss = `
+  /* the page was white behind the grey: a strip over "Back to top", a block under short pages */
+  @media (max-width: 899px) { html, body { background:#e6e6e6 !important; } }
+  body .copyright_bar:not(#x) { margin-top:0 !important; }
+  /* the trail at the top: plain small links, as on the members, search and message pages (were big grey boxes) */
+  body .scroll-breadcrumbs:not(#x) { display:flex !important; flex-wrap:wrap !important; min-height:0 !important; align-items:center !important; }
+  body .scroll-breadcrumbs .crumb:not(#x) { display:inline-flex !important; height:auto !important; min-height:0 !important; align-items:center !important; }
+  body .scroll-breadcrumbs .crumb:not(#x) > a { background:none !important; border:0 !important; padding:4px 0 !important;
+    height:auto !important; min-height:0 !important; font-size:11px !important; }
+  body .scroll-breadcrumbs .crumb:not(#x) > a * { font-size:11px !important; }
+  body .scroll-breadcrumbs .crumb:not(#x) > i { height:auto !important; }
+  /* buttons: a thin edge like the others' (the green ones have none), no line under their words */
+  body .button:not(#x):not(.specialbutton):not(.post-action-trigger):not(li.row *), body .button2:not(#x), body .profile-action-item:not(#x)
+    { border:1px solid #999 !important; }
+  body .button a:not(#x):not(#y), body :is(.button, .button2, .specialbutton, .profile-action-item):not(#x):not(#y),
+  body :is(.dropdown, .dropdown-contents) a:not(#x):not(#y) { text-decoration:none !important; }
+  /* the search boxes: words and magnifier joined, level, no white behind them */
+  body .search-box fieldset:not(#x) { background:transparent !important; gap:0 !important; align-items:stretch !important; }
+  body .inputbox:not(#x) { border:1px solid #999 !important; }
+  body .search-box .inputbox:not(#x) { border-right:0 !important; }
+  /* page numbers in topic lists: boxes like the ones in threads */
+  body .pagination:not(.tp-pg) li.active > span:not(#x) { border:1px solid #358639 !important; }
+  /* forum descriptions are links to the forum: words, not a paragraph of underlines */
+  body .forum_description a:not(#x):not(#y), body .forum-description a:not(#x):not(#y) { text-decoration:none !important; }
+  /* topic rows: every picture one size (the forum has 44px for pictures, 40px for letters), so the titles start level */
+  body ul.topiclist.topics > li.row dt.item-name > .posteravatar :is(img, i.avatar-bg, span.ttg-default-avatar):not(#x)
+    { width:40px !important; height:40px !important; max-width:40px !important; max-height:40px !important; margin:0 12px 0 0 !important; box-sizing:border-box !important; }
+  /* threads on phones: one box a post, the poster's strip on top with the picture in the middle of it (it sat in a corner, the
+     first post's name against the edge), a thin line, then the words (they had a second grey box round them) */
+  @media (max-width: 900px) {
+    body div.post.has-profile-block[id^="p_"]:not(#x) { padding-top:0 !important; }
+    body div.post[id^="p_"] .post-profile-block:not(#x) { padding:8px 10px !important; }
+    body div.post[id^="p_"] .postprofile:not(#x) { padding:0 !important; margin:0 !important; }
+    body div.post[id^="p_"] .postprofile .avatar-container:not(#x), body div.post[id^="p_"] .postprofile .avatar-frame:not(#x)
+      { margin:0 !important; padding:0 !important; height:auto !important; width:auto !important; max-width:none !important; max-height:none !important; line-height:0 !important; }
+    body div.post[id^="p_"] .postprofile .profile-rank:not(#x) { margin-bottom:0 !important; }
+    body div.post[id^="p_"] .post_content:not(#x) { border:0 !important; }
+    body div.post.has-profile-block[id^="p_"] .post_content:not(#x) { border-top:1px solid #999 !important; }
+  }
+  /* threads on wide screens (desktop mode too): the poster in the middle of a column of his own, a thin line between it and the words
+     (he sat 13px to the left with his numbers on the box's edge, and the words had that second grey box) */
+  @media (min-width: 901px) {
+    body div.post[id^="p_"]:not(#x), body #qr_postform .post:not(#x) { grid-template-columns:18% minmax(0, 1fr) !important; column-gap:0 !important; }
+    body div.post[id^="p_"]:not(#x) { padding:0 !important; align-items:stretch !important; }
+    body div.post[id^="p_"] > .post-profile-block:not(#x) { padding:0 4px 8px !important; box-sizing:border-box !important; }
+    body div.post[id^="p_"] > .postbody:not(#x) { border-left:1px solid #999 !important; align-self:stretch !important; }
+    body div.post[id^="p_"] .post_content:not(#x) { border:0 !important; }
+  }
+  /* members list: room at the sides, the picture in the middle of the row */
+  body ul.member-card-list li.member-row:not(#x) { align-items:center !important; padding:10px 12px !important; }
+  body .online-footnote:not(#x) { border-color:#e6e6e6 !important; }
+  body .scroll-breadcrumbs .crumb > i.icono-caretRight:not(#x) { height:26px !important; }
+  /* inbox: the heading's bar as tall as the button beside it; profile: no rule straight under a green bar, the groups boxed like the ranks */
+  body .ttg-ui-head.has-action > .ttg-ui-title:not(#x) { align-self:stretch !important; }
+  body .profile-section-title + .cl-af:not(#x) { border-top:0 !important; padding-top:2px !important; }
+  body .ttg-profile-group:not(#x) { background:#d6d6d6 !important; border-color:#bbb !important; margin:2px 4px 2px 0 !important; }
+  /* the green bars of the side boxes one height (a count in two of them made those taller), the profile's last box like the others */
+  body .alt-block-title a:not(#x) { padding:0 !important; height:auto !important; min-height:0 !important; }
+  body .profile-gallery-card:not(#x) { padding:16px !important; }
+  body .profile-gallery-card .profile-gallery-shell:not(#x) { padding:12px 0 0 !important; }
+  /* ranks: the grey ones posts have, not near white */
+  body .profile-rank-name:not(#x) { background:#d6d6d6 !important; border:1px solid #bbb !important; padding:2px 8px !important; }
+`;
+
 function retroDress() {
   if (!oldLook()) return;
   const classic = current === 'Classic';
@@ -683,6 +776,11 @@ function retroDress() {
     const icons = h.matches('.topic-title') ? h.querySelectorAll('button').length : 0;
     set(h, { ...bar, ...white, padding: `6px ${8 + icons * 24}px 6px 8px`, border: '1px solid ' + c.line });
     if (classic) set(h, { 'font-weight': 'bold', 'letter-spacing': '1px' });
+    h.querySelectorAll('*').forEach(el => set(el, { ...white, 'background-color': 'transparent' }));
+  });
+  // (3.35) Retro: the side boxes (Members, Statistics...) and the profile page's last two as well; Classic has its own for these
+  if (!classic) document.querySelectorAll('.alt-block-title, .profile-action-panel-title, .profile-gallery-card .view_profile_title').forEach(h => {
+    set(h, { ...bar, ...white, padding: '6px 8px', border: '1px solid ' + c.line, 'font-weight': 'bold' });
     h.querySelectorAll('*').forEach(el => set(el, { ...white, 'background-color': 'transparent' }));
   });
   // posts: a ruled box
@@ -809,8 +907,10 @@ const officeCss = `
   /* (2.85) a match thread's score: a small tag at the right of the title cell, the title wrapping under it if need be */
   body ul.topiclist > li.row:not(#x):not(.member-row) .list-inner > span[data-kds-tscore] { display:block !important; grid-column:1; grid-row:1;
     justify-self:end; align-self:start; margin:3px 4px 0 0 !important; z-index:1; }
-  body ul.topiclist > li.row:not(#x):not(.member-row) .list-inner:has(> span[data-kds-tscore]) > a.topictitle { white-space:normal !important;
-    height:auto !important; padding-right:64px !important; line-height:1.3 !important; }
+  body ul.topiclist > li.row:not(#x):not(#y) .list-inner:has(> span[data-kds-tscore]) > a.topictitle { white-space:normal !important;
+    height:auto !important; padding:2px 64px 2px 4px !important; line-height:17px !important; }
+  /* (3.35) the other cells' edges run down the whole row then, without making it any taller */
+  body ul.topiclist > li.row:not(#x):not(#y) .list-inner:has(> span[data-kds-tscore]) :is(.topic-poster, .topic-stat) { height:0 !important; min-height:100% !important; }
   body ul.topiclist > li.row:not(#x):not(.member-row):not(.search-results-posts li) .list-inner > a.topictitle, body ul.topiclist > li.row:not(#x):not(.member-row):not(.search-results-posts li) .list-inner > a.forumtitle {
     display:block !important; grid-column:1; grid-row:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding:0 4px !important; margin:0 !important;
     font-size:12px !important; font-weight:normal !important; color:#000 !important; -webkit-text-fill-color:#000 !important; border-right:1px solid #e1e1e1;
@@ -1704,7 +1804,7 @@ function classicDress(all) {
   });
   // members list: the device icon straight after the name (the rank goes on its own line)
   document.querySelectorAll('li.member-row .username-row').forEach(row => {
-    const icon = row.querySelector('.user-agent-icon'), name = row.querySelector('a.username');
+    const icon = row.querySelector('.user-agent-icon'), name = nameLink(row);
     if (!icon || !name) return;
     const after = name.parentElement !== row && name.parentElement.parentElement === row ? name.parentElement : name;
     if (after.nextElementSibling !== icon) after.after(icon);
@@ -2309,14 +2409,14 @@ function classicBottom() {
 }
 
 // (2.99, the user: "add a theme picker to the other themes similar to the one classic has at the bottom") the same
-// "Choose a theme:" box after the page's content on every theme but Classic / Retro (they have classicBottom), in its colours
+// "Choose a theme:" box after the page's content on every theme but Classic (classicBottom has its own), in its colours
 function themeFoot() {
-  if (oldLook() || document.querySelector('[data-kds-themefoot]')) return;
+  if (current === 'Classic' || document.querySelector('[data-kds-themefoot]')) return;
   const t = themes[current];
-  const office = current === 'Office';
+  const office = current === 'Office', square = office || current === 'Retro';
   const bg = office ? '#f7f7f7' : t ? t[1] : '#ffffff', ink = office ? '#444' : t ? t[2] : '#10251a';
   const dark = darkTheme(), own = ownNow();
-  const edge = office ? '#c8c8c8' : own ? own.rule : dark ? '#3a3a3a' : current === 'Sepia' ? '#d9c9a3' : '#cfd8d2';
+  const edge = office ? '#c8c8c8' : own ? own.rule : dark ? '#3a3a3a' : current === 'Sepia' ? '#d9c9a3' : current === 'Retro' ? '#999' : '#cfd8d2';
   const box = document.createElement('div');
   box.dataset.kdsThemefoot = '1';
   const label = document.createElement('span');
@@ -2326,10 +2426,10 @@ function themeFoot() {
   box.append(label, pick);
   set(box, { display: 'flex', 'align-items': 'center', gap: '8px', 'flex-wrap': 'wrap', clear: 'both', 'box-sizing': 'border-box',
     margin: office ? '12px 6px' : '12px 0', padding: office ? '4px 8px' : '8px 12px', 'background-color': bg, border: '1px solid ' + edge,
-    'border-radius': office ? '0' : '10px', 'font-size': office ? '12px' : '13px', color: ink, '-webkit-text-fill-color': ink });
+    'border-radius': square ? '0' : '10px', 'font-size': office ? '12px' : '13px', color: ink, '-webkit-text-fill-color': ink });
   set(label, { color: ink, '-webkit-text-fill-color': ink, 'font-size': 'inherit' });
   set(pick, { 'font-size': 'inherit', 'font-family': 'inherit', 'background-color': own ? own.page : dark ? '#121212' : '#fff', color: ink,
-    '-webkit-text-fill-color': ink, border: '1px solid ' + edge, 'border-radius': office ? '0' : '6px', padding: '3px 6px',
+    '-webkit-text-fill-color': ink, border: '1px solid ' + edge, 'border-radius': square ? '0' : '6px', padding: '3px 6px',
     height: 'auto', width: 'auto', 'max-width': '70%', margin: '0' });
   const body = document.querySelector('#page-body');
   const footer = document.querySelector('footer#footer, footer.site-footer');
@@ -2974,7 +3074,7 @@ function classicWelcome() {
     a.textContent = words;
     return a;
   };
-  const me = document.querySelector('.header-username .username');
+  const me = document.querySelector('.header-username .username, .header-username .username-coloured');
   const profile = document.querySelector('.thread-user-card-header a[href*="viewprofile"]');
   const logout = document.querySelector('a[href*="mode=logout"]');
   if (me && me.textContent.trim()) {
@@ -3282,9 +3382,11 @@ function statFit() {
       const lis = [...l.querySelectorAll('.pagination li')].filter(li => li.style.display !== 'none' && li.offsetParent);
       const dots = lis.findIndex(li => li.classList.contains('ellipsis'));
       return lis.slice(dots >= 0 ? dots + 1 : 1, -1).find(li => !li.classList.contains('ellipsis'));
-    }).filter(Boolean);
-    if (!gone.length) return;
-    gone.forEach(li => { li.style.setProperty('display', 'none', 'important'); li.dataset.kdsStatHid = '1'; });
+    });
+    // none left to hide (a small phone with big writing): the replies and views go under the page numbers rather than off the edge
+    over.forEach((l, i) => { if (!gone[i]) l.style.setProperty('flex-wrap', 'wrap', 'important'); });
+    if (!gone.some(Boolean)) return;
+    gone.filter(Boolean).forEach(li => { li.style.setProperty('display', 'none', 'important'); li.dataset.kdsStatHid = '1'; });
   }
 }
 
@@ -3292,7 +3394,28 @@ function statFit() {
 // - my pin in the top right corner of each topic row, as in Classic (classicPinCorner)
 // - the sort button beside the thread's "..." topic tools button
 // - the bottom page numbers straight under the last post (above Fast Reply / Subscribe / Share)
-const modernLook = () => !oldLook() && current !== 'Office';
+// (3.35, the user: "clean up the retro theme ... with similar rules to the others") Retro too, in its own square grey look
+const modernLook = () => current !== 'Classic' && current !== 'Office';
+// (2.98) topic rows: "by name · time" in one box that can wrap inside itself, so the hide button and the numbers stay beside its
+// first line ((3.35) every row, not only one-page threads, and Classic's: on a narrow phone the hide button dropped to a line of its own)
+function posterLines() {
+  document.querySelectorAll('ul.topiclist li.row > [data-kds-ign-btn]').forEach(b => {
+    const poster = b.parentElement.querySelector('.topic-poster');
+    if (poster) poster.appendChild(b);
+  });
+  document.querySelectorAll('ul.topiclist.topics li.row .topic-poster:not(:has(> [data-kds-ptext]))').forEach(poster => {
+    const beside = n => n.nodeType === 1 && n.matches('[data-kds-ign-btn], [data-kds-stats-in]');
+    if (![...poster.children].some(beside)) return;
+    const words = document.createElement('span');
+    words.dataset.kdsPtext = '1';
+    [...poster.childNodes].filter(n => !beside(n)).forEach(n => {
+      // too long for one line: the time goes to the next one, the name stays whole
+      if (n.nodeType === 1 && n.classList.contains('topiclist-byline-time')) words.appendChild(document.createElement('wbr'));
+      words.appendChild(n);
+    });
+    poster.prepend(words);
+  });
+}
 function modernDress() {
   if (!modernLook()) return;
   classicPinCorner();
@@ -3307,21 +3430,12 @@ function modernDress() {
       line.append(pages, st);
       st.dataset.kdsStatsIn = 'pages';
     } else if (poster) {
-      const ign = poster.querySelector(':scope > [data-kds-ign-btn]');
-      // (2.98) "by name » time" in one box that can wrap inside itself, so the numbers stay on the right of its first line
-      const words = document.createElement('span');
-      words.dataset.kdsPtext = '1';
-      [...poster.childNodes].filter(n => n !== ign).forEach(n => words.appendChild(n));
-      poster.prepend(words);
-      if (ign) ign.before(st); else poster.appendChild(st);
+      poster.appendChild(st);
       st.dataset.kdsStatsIn = 'poster';
     }
   });
+  posterLines();
   statFit();
-  document.querySelectorAll('ul.topiclist li.row > [data-kds-ign-btn]').forEach(b => {
-    const poster = b.parentElement.querySelector('.topic-poster');
-    if (poster) poster.appendChild(b);
-  });
   if (!threadId) return;
   const top = document.querySelector('.action-bar.bar-top.topic-action-bar');
   const sort = document.querySelector('form.topic-display-options-form');
@@ -3858,17 +3972,18 @@ const crestOwn = [
   ["esp", "Real Avila|Avila", "real-avila"],
   ["esp", "Arosa|Arosa SC", "arosa"]];
 
-const crestMem = {}, crestKnown = {};
+const crestMem = {}, crestKnown = {}, crestFailed = new Set();
 function crestTeams(league) {
   if (crestMem[league]) return crestMem[league];
   const all = load('kdsCrests', {});
-  const kept = all[league];
-  if (kept && kept.v === 2 && Date.now() - kept.at < 7 * 864e5) return crestMem[league] = Promise.resolve(kept.t);
+  const kept = all[league], old = kept && kept.v === 2 && kept.t || null;
+  if (old && Date.now() - kept.at < 7 * 864e5) return crestMem[league] = Promise.resolve(old);
   // (2.20: ESPN sends some leagues' plain address without the header that lets a page read it, eng.1 / esp.1 / ger.1 ...,
-  // so the browser threw them away; with ?lang=en&region=gb it always sends it. The plain one is still tried after.)
-  const base = 'https://site.api.espn.com/apis/site/v2/sports/soccer/' + league + '/teams';
+  // so the browser threw them away; with ?lang=en&region=gb it always sends it. (3.35) Tried twice, the second time as an
+  // address of its own, so a bad answer kept somewhere on the way isn't given again.)
+  const base = 'https://site.api.espn.com/apis/site/v2/sports/soccer/' + league + '/teams?lang=en&region=gb';
   const get = url => fetch(url).then(r => r.ok ? r.json() : Promise.reject(new Error('http ' + r.status)));
-  return crestMem[league] = get(base + '?lang=en&region=gb').catch(() => get(base)).then(d => {
+  return crestMem[league] = get(base).catch(() => get(base + '&x=' + Date.now())).then(d => {
       const teams = (((((d || {}).sports || [])[0] || {}).leagues || [])[0] || {}).teams || [];
       const path = (t, dark) => {
         const l = (t.logos || []).find(x => (x.rel || []).includes('dark') === dark) || (t.logos || [])[0] || {};
@@ -3877,13 +3992,17 @@ function crestTeams(league) {
       const t = teams.map(x => x.team || {}).filter(x => x.id).map(x =>
         [[x.displayName, x.shortDisplayName, x.name, x.location, crestExtra[x.displayName]].filter(Boolean).join('|'),
           path(x, false), path(x, true)]);
+      crestFailed.delete(league);
+      if (!t.length) return old || [];
       // (kept for a week; if the phone's storage is full the list is still used for this page)
-      if (t.length) try { const now = load('kdsCrests', {}); now[league] = { v: 2, at: Date.now(), t }; save('kdsCrests', now); } catch (e) {}
+      try { const now = load('kdsCrests', {}); now[league] = { v: 2, at: Date.now(), t }; save('kdsCrests', now); } catch (e) {}
       return t;
     }).catch(() => {
-      // asked again after a minute, not once per team on the page
-      setTimeout(() => { delete crestMem[league]; }, 60e3);
-      return [];
+      // no answer: (3.35) the last list that came, however old (badges hardly ever change), and asked again after ten minutes;
+      // with none kept, again after a minute, not once per team on the page
+      setTimeout(() => { delete crestMem[league]; }, old ? 600e3 : 60e3);
+      if (!old) crestFailed.add(league);
+      return old || [];
     });
 }
 // the user's own logos come first: every word must match, except under a Scottish heading for Scottish clubs ("Hamilton
@@ -3973,7 +4092,8 @@ function crestImg(raw, league, big) {
   if (league === 'sco.w' && !(key in crestKnown)) crestKnown[key] = crestMine(raw);
   if (key in crestKnown) { if (!crestKnown[key]) return []; put(crestKnown[key]); return [img]; }
   img.style.visibility = 'hidden';
-  crestFind(raw, league).then(c => { crestKnown[key] = c; img.style.visibility = ''; put(c); });
+  // ("no badge" is only remembered when every list came, so one that comes later still counts)
+  crestFind(raw, league).then(c => { if (c || !crestFailed.size) crestKnown[key] = c; img.style.visibility = ''; put(c); });
   return [img];
 }
 const crestTrimmed = {};
@@ -5588,7 +5708,7 @@ function motmVotes(doc, keys) {
   let uid = '', name = '';
   doc.querySelectorAll('div.post[id^="p_"]').forEach(post => {
     const prof = post.querySelector('dl.postprofile');
-    if (prof) { uid = prof.dataset.uid || ''; const a = prof.querySelector('a.username'); name = a ? a.textContent.trim() : ''; }
+    if (prof) { uid = prof.dataset.uid || ''; name = nameWords(prof); }
     const content = post.querySelector('.content');
     if (!content) return;
     const picks = [], raw = {}, lines = motmLines(content).slice(0, 10);
@@ -8804,7 +8924,7 @@ function peekOpen(row) {
     const content = post && post.querySelector('.content');
     if (!content) { q('.body').innerHTML = '<div class="msg">The first post couldn\'t be read. Open the thread instead.</div>'; return; }
     const prof = post.querySelector('dl.postprofile');
-    const who = prof ? ((prof.querySelector('a.username') || [...prof.querySelectorAll('a[href*="viewprofile"]')].find(x => x.textContent.trim())) || {}).textContent : '';
+    const who = prof ? ((nameLink(prof) || [...prof.querySelectorAll('a[href*="viewprofile"]')].find(x => x.textContent.trim())) || {}).textContent : '';
     const t = [...post.querySelectorAll('time[datetime]')].find(x => !x.closest('blockquote'));
     const when = t ? Date.parse(t.getAttribute('datetime')) : 0;
     const by = q('.by');
@@ -9236,7 +9356,7 @@ function busyRows(doc) {
     const pid = +((href.match(/#p(\d+)/) || [])[1] || 0);
     const exact = !k && /^\d+$/.test(raw);
     const n = exact ? +raw : Math.max(start, k ? Math.round(parseFloat(k[1]) * (k[2].toUpperCase() === 'M' ? 1e6 : 1e3)) - 99 : 0);
-    const by = li.querySelector('dd.lastpost .username');
+    const by = li.querySelector('dd.lastpost :is(.username, .username-coloured)');
     const when = li.querySelector('dd.lastpost .timespan');
     return { id, title: tidy(a.textContent), url: a.href, n, exact, pid, sticky: li.matches('.sticky') || !!li.querySelector('[class*="sticky_"]'),
       by: by ? tidy(by.textContent) : '', when: when ? tidy(when.textContent) : '' };
@@ -9496,8 +9616,7 @@ function openPins() {
 // ---------- My own posts and topics ----------
 // a green edge down the side of my posts, and of topics I started in the topic lists
 function myName() {
-  const me = document.querySelector('.header-username .username');
-  return me ? me.textContent.trim() : '';
+  return nameWords(document.querySelector('.header-username'));
 }
 function markMine() {
   if (!cfg.markMine) return;
@@ -9508,7 +9627,7 @@ function markMine() {
     if (post.dataset.kdsMine) { set(post, edge); return; }
     if (post.closest('#qr_postform')) return;
     // the name, not the avatar link (which comes first and has no words)
-    const name = post.querySelector('dl.postprofile .username') ||
+    const name = nameLink(post.querySelector('dl.postprofile')) ||
       [...post.querySelectorAll('dl.postprofile a[href*="viewprofile"]')].find(a => a.textContent.trim());
     if (!name || name.textContent.trim().toLowerCase() !== me) return;
     post.dataset.kdsMine = '1';
@@ -9517,8 +9636,7 @@ function markMine() {
   });
   document.querySelectorAll('li.row').forEach(row => {
     if (row.dataset.kdsMine) { set(row, edge); return; }
-    const by = row.querySelector('.topic-poster a.username, .topic-poster .username');
-    if (!by || by.textContent.trim().toLowerCase() !== me) return;
+    if (nameWords(row.querySelector('.topic-poster')).toLowerCase() !== me) return;
     row.dataset.kdsMine = '1';
     set(row, edge);
   });
@@ -9533,8 +9651,7 @@ function quoteAlerts() {
   const who = new RegExp('^\\s*(QUOTE\\s*\\()?\\s*' + escapeWord(me) + '(\\s|$|@|\\))', 'i');
   document.querySelectorAll('div.post').forEach(post => {
     if (post.dataset.kdsQuoted || post.closest('#qr_postform')) return;
-    const name = post.querySelector('dl.postprofile .username');
-    if (name && name.textContent.trim().toLowerCase() === me.toLowerCase()) return;
+    if (nameWords(post.querySelector('dl.postprofile')).toLowerCase() === me.toLowerCase()) return;
     const heads = [...post.querySelectorAll('blockquote cite, blockquote [data-kds-qhead]')];
     if (!heads.some(h => who.test(h.textContent))) return;
     post.dataset.kdsQuoted = '1';
@@ -11135,7 +11252,7 @@ function onlyAuthors() {
     const prof = post.querySelector('dl.postprofile');
     if (prof) {
       uid = prof.dataset.uid || '';
-      const a = prof.querySelector('a.username') || [...prof.querySelectorAll('a[href*="viewprofile"]')].find(x => x.textContent.trim());
+      const a = nameLink(prof) || [...prof.querySelectorAll('a[href*="viewprofile"]')].find(x => x.textContent.trim());
       name = a ? a.textContent.trim() : '';
     } else if (!name) name = posterName(post);
     return { post, uid, name };
@@ -11960,7 +12077,7 @@ function catchPostInfo(doc, after) {
   let name = '';
   doc.querySelectorAll('div.post[id^="p_"]').forEach(post => {
     const prof = post.querySelector('dl.postprofile');
-    if (prof) { const a = prof.querySelector('a.username') || [...prof.querySelectorAll('a[href*="viewprofile"]')].find(x => x.textContent.trim()); name = a ? a.textContent.trim() : name; }
+    if (prof) { const a = nameLink(prof) || [...prof.querySelectorAll('a[href*="viewprofile"]')].find(x => x.textContent.trim()); name = a ? a.textContent.trim() : name; }
     const num = [...post.querySelectorAll('a.unread span, a.unread')].map(e => (e.textContent.trim().match(/^#(\d+)$/) || [])[1]).find(Boolean);
     const n = +num;
     if (!n || n <= after) return;
@@ -12383,6 +12500,7 @@ function ignoreRows() {
     // (2.88) a pin moved to the row's corner (Classic, and Original-like themes) keeps the hide button on the poster line
     if (pin && !(modernLook() && pin.dataset.kdsCorner)) pin.after(b); else (li.querySelector('.topic-poster') || title.parentNode).appendChild(b);
   });
+  if (current !== 'Office') posterLines();
 }
 function ignoreNote(name, undo) {
   document.querySelectorAll('kds-ignnote').forEach(x => x.remove());
@@ -12470,7 +12588,7 @@ async function watchCheck() {
         const rb = li.querySelector('.topic-stat[title="Replies"] b');
         const rt = rb ? rb.textContent.trim() : ((li.querySelector('dd.posts') || {}).textContent || '').trim().split(/\s/)[0];
         const n = /^\d+$/.test(rt) ? Number(rt) : null;
-        const who = ((li.querySelector('dd.lastpost .username') || {}).textContent || '').trim();
+        const who = nameWords(li.querySelector('dd.lastpost'));
         const rec = now[t];
         if (pid && pid > (rec.last || 0)) {
           if (rec.last) {
@@ -12986,7 +13104,7 @@ function findPostsIn(doc) {
   let name = '';
   doc.querySelectorAll('div.post[id^="p_"]').forEach(post => {
     const prof = post.querySelector('dl.postprofile');
-    if (prof) { const a = prof.querySelector('a.username') || [...prof.querySelectorAll('a[href*="viewprofile"]')].find(x => x.textContent.trim()); name = a ? a.textContent.trim() : name; }
+    if (prof) { const a = nameLink(prof) || [...prof.querySelectorAll('a[href*="viewprofile"]')].find(x => x.textContent.trim()); name = a ? a.textContent.trim() : name; }
     const num = [...post.querySelectorAll('a.unread span, a.unread')].map(e => (e.textContent.trim().match(/^#(\d+)$/) || [])[1]).find(Boolean);
     const content = post.querySelector('.content');
     if (!content) return;
@@ -13393,7 +13511,7 @@ function eachPost(doc, fn) {
   doc.querySelectorAll('div.post[id^="p_"]').forEach(post => {
     if (post.closest('#qr_postform')) return;
     const prof = post.querySelector('dl.postprofile');
-    if (prof) { const a = [...prof.querySelectorAll('a.username, a[href*="viewprofile"]')].find(x => x.textContent.trim() && !x.matches('.avatar, [class*="avatar"]'));
+    if (prof) { const a = [...prof.querySelectorAll('a.username, a.username-coloured, a[href*="viewprofile"]')].find(x => x.textContent.trim() && !x.matches('.avatar, [class*="avatar"]'));
       name = a ? a.textContent.trim() : name; }
     const num = [...post.querySelectorAll('a.unread span, a.unread')].map(e => (e.textContent.trim().match(/^#(\d+)$/) || [])[1]).find(Boolean);
     const content = post.querySelector('.content');
@@ -13900,11 +14018,12 @@ function topicScores() {
     if (!p) { p = document.createElement('span'); p.dataset.kdsTscore = '1'; row.a.after(p); }
     const bg = { live: '#c62828', W: '#01874A', D: '#9a7a14', L: '#b3392f' }[kind] || '#555';
     const off = current === 'Office';
-    set(p, { display: 'inline-block', 'margin-left': '6px', padding: off ? '0 4px' : '1px 6px', 'border-radius': current === 'Classic' ? '0' : off ? '2px' : '9px',
+    // ((3.35) part of the words, not a box, so it never drops to a line of its own: the word joiner sticks it to the title's last word)
+    set(p, { display: off ? 'inline-block' : 'inline', 'margin-left': '6px', padding: off ? '0 4px' : '3px 6px', 'border-radius': current === 'Classic' ? '0' : off ? '2px' : '9px',
       background: bg, color: '#fff', '-webkit-text-fill-color': '#fff', font: current === 'Classic' ? 'bold 10px Verdana, sans-serif'
         : off ? `bold 10px ${officeFont}` : 'bold 11px sans-serif', 'line-height': off ? '15px' : '16px', 'vertical-align': '1px',
       'white-space': 'nowrap', 'text-decoration': 'none' });
-    p.textContent = text;
+    p.textContent = '\u2060' + text;
   };
   let timer = null;
   const run = async () => {
@@ -14126,14 +14245,14 @@ async function mentionsSearch(force) {
   const first = !mentionsLoad().seen;
   mentionsAdd(rows.map(row => {
     const a = row.querySelector('.postrow-topictitle a.topictitle') || row.querySelector('a.topictitle');
-    const who = row.querySelector('.search-result-author-inline .username') || row.querySelector('.username');
+    const who = nameWords(row.querySelector('.search-result-author-inline')) || nameWords(row);
     const p = a && +((a.getAttribute('href') || '').match(/[?&]p=(\d+)/) || [])[1];
-    if (!p || !who || who.textContent.trim().toLowerCase() === me.toLowerCase()) return null;
+    if (!p || !who || who.toLowerCase() === me.toLowerCase()) return null;
     const time = row.querySelector('.search-result-author-inline ~ .topiclist-byline-time .timespan, .timespan');
     const raw = tidy((row.querySelector('.search-result-content.shRt_c') || {}).textContent || '');
     const text = raw.replace(/^\.\.\.\s*|\s*\.\.\.$/g, '');
     const cut = /\.\.\.$/.test(raw) || text.length > 220;
-    return { p, title: tidy(a.textContent), who: who.textContent.trim(), when: time ? (time.getAttribute('title') || time.textContent).trim() : '',
+    return { p, title: tidy(a.textContent), who, when: time ? (time.getAttribute('title') || time.textContent).trim() : '',
       text: text.slice(0, 220) + (cut ? '…' : ''), url: '/viewtopic.php?p=' + p + '#p' + p };
   }).filter(Boolean));
   // the first search ever: what it finds is old news, only later ones count as new
@@ -14145,12 +14264,12 @@ function mentionsFromPost(post) {
   if (!cfg.mentions) return;
   const p = +((post.id || '').match(/\d+/) || [])[0];
   if (!p) return;
-  const who = post.querySelector('dl.postprofile .username') || post.querySelector('.username');
+  const who = nameWords(post.querySelector('dl.postprofile')) || posterName(post);
   const body = (post.querySelector('.content') || post).cloneNode(true);
   body.querySelectorAll('blockquote, kds-fixtures, script, style').forEach(x => x.remove());
   const time = post.querySelector('time[datetime]');
   const title = document.querySelector('h2.topic-title');
-  mentionsAdd([{ p, q: true, title: title ? tidy(title.textContent) : '', who: who ? who.textContent.trim() : '',
+  mentionsAdd([{ p, q: true, title: title ? tidy(title.textContent) : '', who,
     when: time ? new Date(time.getAttribute('datetime')).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '',
     text: tidy(body.textContent).slice(0, 220), url: '/viewtopic.php?p=' + p + '#p' + p, read: true }]);
 }
@@ -14488,10 +14607,11 @@ function sideways() {
       [data-kds-side=track] > div.post[id^="p_"] { position:relative !important; }
       [data-kds-side-hint] { position:absolute; z-index:4; left:50%; transform:translateX(-50%); padding:3px 12px; border-radius:12px; white-space:nowrap;
         font:bold 12px sans-serif; cursor:pointer; box-shadow:0 1px 5px rgba(0,0,0,.3); -webkit-tap-highlight-color:transparent; }
-      /* (2.76) quotes folded to a few lines so the reply gets the room; tap one to open it */
-      [data-kds-side=track] .content blockquote:not([data-kds-side-qopen]) { max-height:6.2em !important; overflow:hidden !important;
-        -webkit-mask-image:linear-gradient(#000 60%, transparent) !important; mask-image:linear-gradient(#000 60%, transparent) !important;
-        cursor:pointer; }
+      /* (2.76) quotes folded to a few lines so the reply gets the room; tap one to open it ((3.35) one short enough to show whole
+         isn't faded, nor cut at the height the forum gave it) */
+      [data-kds-side=track] .content blockquote:not([data-kds-side-qopen]) { height:auto !important; max-height:6.2em !important; overflow:hidden !important;
+        -webkit-mask-image:linear-gradient(#000 calc(3.72em + 14px), transparent calc(6.2em + 24px)) !important;
+        mask-image:linear-gradient(#000 calc(3.72em + 14px), transparent calc(6.2em + 24px)) !important; cursor:pointer; }
       [data-kds-side=track] .content blockquote:not([data-kds-side-qopen]) blockquote { display:none !important; }
       [data-kds-side-end] { flex:0 0 calc(100% - 28px); height:min(320px, var(--kds-side-h)); scroll-snap-align:center; box-sizing:border-box;
         display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; text-align:center; padding:20px;
@@ -16459,6 +16579,12 @@ function tidyPager() {
         .row a, .row span { background:${themes[current][1]}; color:${themes[current][3]};
           -webkit-text-fill-color:${themes[current][3]}; border-color:${thinAcc(.534)}; }
         .row .on { background:${themeGreen()}; color:${onHex(themeGreen())}; -webkit-text-fill-color:${onHex(themeGreen())}; border-color:${themeGreen()}; }` : ''}
+        ${current === 'Retro' ? `
+        /* (3.35) Retro: square grey boxes */
+        .info { font:12px Verdana, Tahoma, sans-serif; }
+        .row a, .row span { border:1px solid #999; border-radius:0; background:#e6e6e6; color:#000; -webkit-text-fill-color:#000;
+          font:12px Verdana, Tahoma, sans-serif; }
+        .row .on { background:#358639; border-color:#358639; color:#fff; -webkit-text-fill-color:#fff; }` : ''}
         ${current === 'Classic' ? `
         /* the 2008 board: a plain line of text links */
         .line { display:flex; flex-wrap:wrap; align-items:baseline; column-gap:10px; }
@@ -16754,7 +16880,7 @@ function openSettings() {
       ${settingsThemeCss}
     </style>
     <div class="back"><div class="panel">
-      <div class="head"><b>Settings</b><span>Version 3.34</span></div>
+      <div class="head"><b>Settings</b><span>Version 3.35</span></div>
       <div class="sfind"><input type="text" id="sfind" placeholder="Search settings" autocomplete="off" enterkeyhint="search"><div id="sfindNote" class="note"></div></div>
       <details open><summary>Words</summary>
         <label>Word filter (one per line: word = new word)</label>
@@ -17238,7 +17364,7 @@ function openMaker() {
     .paste { margin-top:6px; }
     #del { width:100%; margin-top:8px; }
     [hidden] { display:none !important; }`, `<div class="in">
-      ${modernLook() ? '' : `<div class="note">Your own themes use the forum's normal layout, like Original, not ${moreEsc(chosen)}'s.</div>`}
+      ${!oldLook() && current !== 'Office' ? '' : `<div class="note">Your own themes use the forum's normal layout, like Original, not ${moreEsc(chosen)}'s.</div>`}
       ${cfg.nightWarm && cfg.nightWarmOwn && warmNow() ? '<div class="note">The night screen makes colours more orange, so it\'s off while this is open.</div>' : ''}
       <div class="two"><label>Start from<select id="base"></select></label>
         <label>Name<input type="text" id="name" maxlength="20" placeholder="My theme" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="done"></label></div>
@@ -18863,10 +18989,10 @@ function paint(t, root) {
     if (t) todo.push(el);
   });
   if (!t) { posterInk(root ? [root] : null); return; }
-  const old = oldLook(), dark = darkTheme(), own = ownNow();
+  const old = current === 'Classic', dark = darkTheme(), own = ownNow();
   // (3.31) the forum's own white and pale grey boxes stand out on a light theme of mine too, unless it's nearly white itself
   const tinted = own && !dark && hexLum(own.bg) < .9;
-  const brand = 'rgb(' + hexRgb(forumGreen()).join(', ') + ')';
+  const brand = 'rgb(' + hexRgb(forumGreen()).join(', ') + ')', inks = nameInks();
   const plan = todo.map(el => {
     let cs;
     const bg = () => (cs || (cs = getComputedStyle(el))).backgroundColor;
@@ -18895,13 +19021,14 @@ function paint(t, root) {
       set(el, { 'background-color': t[1] });
       el.dataset.kdsBg = '1';
     }
-    const link = el.closest('a');
+    const link = el.closest('a'), mod = el.closest(modName);
     // the forum's green New Topic button keeps white writing
     // (3.10) and the letter in a no-photo avatar its white (it took the theme's green / brown on a green picture)
-    const colour = el.closest('.ttg-default-avatar') ? '#fff' : el.closest('[data-kds-on-green]') ||
+    const colour = el.closest('.ttg-default-avatar') ? '#fff' : mod ? inks.of(mod) : el.closest('[data-kds-on-green]') ||
       !old && current !== 'Office' && el.closest('.specialbutton') && !el.closest('.dropdown') ? onForumGreen() :
       // (2.98) topic rows' replies / views muted, not the full writing colour
-      el.closest('[data-kds-stats-in]') ? own ? own.soft : 'color-mix(in srgb, ' + t[2] + ' 58%, ' + t[1] + ')' : link ? t[3] : t[2];
+      el.closest('[data-kds-stats-in]') ? own ? own.soft : 'color-mix(in srgb, ' + t[2] + ' 58%, ' + t[1] + ')' :
+      link ? inks.all !== t[3] && el.closest('.username, .topic-poster') ? inks.all : t[3] : t[2];
     set(el, { color: colour, '-webkit-text-fill-color': colour, 'text-shadow': 'none' });
     if (link) set(el, { opacity: '1' });
     el.dataset.kds = '1';
@@ -18963,8 +19090,7 @@ function apply() {
     input, textarea, select
       { background:${t[1]} !important; }
     body div.post-action-sheet-backdrop:not(#x) { background-color:rgba(0,0,0,.45) !important; }
-    /* (2.63) the sort button's box (Display / Sort by / Direction / Go) in the theme's colours, kept on the screen (not Retro: kept as it is) */
-  ` + (current === 'Retro' ? '' : `
+    /* (2.63) the sort button's box (Display / Sort by / Direction / Go) in the theme's colours, kept on the screen ((3.35) Retro too) */
     body .sort-tools .dropdown:not(#x) { background:${t[1]} !important; border:1px solid ${thinAcc(.534)} !important; border-radius:${current === 'Classic' || current === 'Retro' ? '0' : '10px'} !important;
       box-shadow:0 6px 20px rgba(0,0,0,.35) !important; max-width:calc(100vw - 24px) !important; box-sizing:border-box !important; padding:0 !important; overflow:hidden !important; }
     body .sort-tools .dropdown:not(#x) .pointer { display:none !important; }
@@ -18981,7 +19107,7 @@ function apply() {
       background:${current === 'Midnight' ? t[3] : themeGreen()} !important; color:${current === 'Midnight' ? '#111' : onHex(themeGreen())} !important;
       -webkit-text-fill-color:${current === 'Midnight' ? '#111' : onHex(themeGreen())} !important; border:0 !important; border-radius:${current === 'Classic' || current === 'Retro' ? '0' : '6px'} !important;
       font-weight:bold !important; padding:6px 14px !important; height:auto !important; min-height:0 !important; line-height:1.3 !important; }
-  `) + (current !== 'Classic' ? '' : `
+  ` + (current !== 'Classic' ? '' : `
     /* Classic: the 2008 look, a green title bar over a grey box, Verdana, a raised Go */
     body .sort-tools .dropdown:not(#x) { background:#e7e7e7 !important; border:1px solid #1e3a1e !important; box-shadow:2px 2px 6px rgba(0,0,0,.3) !important; }
     body .sort-tools .dropdown:not(#x) .dropdown-contents::before { content:'Display Options'; display:block; background:#629d68; color:#fff; -webkit-text-fill-color:#fff;
@@ -19001,7 +19127,8 @@ function apply() {
       box-shadow:0 6px 24px rgba(0,0,0,.45) !important; color:${t[2]} !important; }
     body .like-count .like-user-list:not(#x) div, body .like-count .like-user-list:not(#x) ul, body .like-count .like-user-list:not(#x) li
       { background-color:${t[1]} !important; color:${t[2]} !important; -webkit-text-fill-color:${t[2]} !important; }
-    body .like-count .like-user-list:not(#x) a { color:${t[3]} !important; -webkit-text-fill-color:${t[3]} !important; }
+    body .like-count .like-user-list:not(#x) a:not(.username-coloured) { color:${nameInks().all} !important; -webkit-text-fill-color:${nameInks().all} !important; }
+    body .ttg-default-avatar:not(#x):not(#y) { color:#fff !important; -webkit-text-fill-color:#fff !important; }
     body .like-count .like-user-list:not(#x) .emotion-tab-active { border-bottom:2px solid ${t[3]} !important; }
     body .like-count .like-user-list:not(#x) .scroll-content { width:auto !important; }
     html[data-kds-sheet] [data-kds-float] { visibility:hidden !important; }
@@ -19020,6 +19147,9 @@ function apply() {
       border:1px solid ${thinAcc(.4)} !important; }
     body .pagination a:not(#x), body .button:not(#x)
       { background:${t[1]} !important; }
+    /* (3.35) names that turn up later (posts the forum loads, who liked a post): a mod's green, see nameInks() */
+    body .username-coloured:not(#x), body .username-coloured:not(#x) * { color:${nameInks().mod} !important; -webkit-text-fill-color:${nameInks().mod} !important; }
+    ${nameInks().all === t[3] ? '' : `body a.username:not(#x), body a.username:not(#x) * { color:${nameInks().all} !important; -webkit-text-fill-color:${nameInks().all} !important; }`}
     /* the current page number keeps the forum's white on green (it took the dark writing of the box round it) */
     body .pagination li.active, body .pagination li.active * { -webkit-text-fill-color:currentColor !important; }
   ` + (current !== 'Classic' ? `
@@ -19028,7 +19158,7 @@ function apply() {
       -webkit-text-fill-color:${t[3]} !important; }
     body .nav-item.active svg, body .nav-item.active svg * { stroke:${t[3]} !important; }
     body .nav-item.active { box-shadow:inset 0 -3px 0 ${t[3]} !important; }
-  ` : '') + (!oldLook() && current !== 'Office' ? `
+  ` : '') + (modernLook() ? `
     /* the forum's green buttons (New Topic, Post Reply...) stay green, arrow part included */
     body .specialbutton:not(#x):not(#y)
       { background:${forumGreen()} !important; border-color:${forumGreen()} !important; }
@@ -19043,7 +19173,7 @@ function apply() {
     body .pagination li.active, body .pagination li.active * { color:${onForumGreen()} !important; }
     body .specialbutton .caret:not(#x)::after { border-top-color:${onForumGreen()} !important; }
     ${onForumGreen() === '#ffffff' ? '' : 'body .specialbutton i.icon-message:not(#x) { filter:brightness(0) !important; }   /* a white picture */'}
-  ` : '') + scaleFonts(current === 'Retro' ? retroCss : current === 'Classic' ? nightCss(retroCss + classicCss) : current === 'Office' ? officeCss : '') : '';
+  ` : '') + scaleFonts(current === 'Retro' ? retroCss + retroTidyCss : current === 'Classic' ? nightCss(retroCss + classicCss) : current === 'Office' ? officeCss : '') : '';
   if (iconRow === undefined && (hideBanner || oldLook() || current === 'Office')) bigPictures = findBigPictures();
   paint(t);
   paintBanner();
@@ -19246,7 +19376,9 @@ fixes.textContent = `
   body blockquote:is([data-kds-qlong], [data-kds-qfree="1"]) > .lines-hidden { height:auto !important; max-height:none !important;
     -webkit-mask:none !important; mask:none !important; }
   body blockquote:is([data-kds-qlong], [data-kds-qfree="1"]) { -webkit-mask-image:none !important; mask-image:none !important; }
-  body blockquote[data-kds-qfree="1"] { max-height:none !important; }
+  /* (3.35) and as tall as its words: the forum's JS gives every quote a height, measured before the theme's writing was in, which
+     could cut a short quote's last line */
+  body blockquote[data-kds-qfree="1"]:not(#x) { height:auto !important; max-height:none !important; }
   /* (3.13) the cut again, out of reach of the forum's JS (it writes max-height: unset on the quote itself) */
   body blockquote[data-kds-qlong]:not(#x) { height:auto !important; box-sizing:border-box !important; position:relative !important;
     overflow:hidden !important; padding-bottom:var(--kds-qfoot) !important; }
@@ -19269,8 +19401,8 @@ if (current !== 'Original') fixes.textContent += ' :root { accent-color:' + them
 // topic count on one line (top and bottom of the list), the page numbers under them; the sort button as small as the
 // thread's other buttons, beside "..."
 // (2.98, the user: "widen the bodies of the other themes like I already did with classic") phones: no side padding on the
-// page, the forum's box 6px in from each side, as wide as the screen allows (Classic has its own; Retro stays as it is)
-if (!oldLook()) fixes.textContent += `
+// page, the forum's box 6px in from each side, as wide as the screen allows (Classic has its own; (3.35) Retro too)
+if (current !== 'Classic') fixes.textContent += `
   @media (max-width: 899px) { body { padding-left:0 !important; padding-right:0 !important; }
     #inner-wrap { margin-left:6px !important; margin-right:6px !important; width:auto !important; max-width:none !important;
       box-sizing:border-box !important; } }`;
@@ -19279,9 +19411,12 @@ if (current === 'Classic') fixes.textContent += `
   ul.topiclist.topics > li.row:has(> [data-kds-corner]) dt.item-name > .list-inner::before { content:""; float:right; width:26px; height:20px; }
   ul.topiclist.topics > li.row:has(> [data-kds-corner]) dt.item-name > .list-inner > a.topictitle:not(#x) { display:inline !important; }`;
 // (3.10) the forum's own cuts: "Options" on the reply page squeezed to "Optio…"; the inbox wider than the screen on phones
-if (current !== 'Office' && current !== 'Retro') fixes.textContent += `
+if (current !== 'Office') fixes.textContent += `
   #options-panel-tab a > span { max-width:none !important; width:auto !important; overflow:visible !important; }`;
-if (!oldLook()) fixes.textContent += `
+// (3.35) wide screens: the forum's little white speech bubble arrow beside each post and the reply box (white on every theme)
+if (current !== 'Original') fixes.textContent += `
+  i.arrow-before, i.arrow-after, .float-arrow-block { display:none !important; }`;
+if (current !== 'Classic') fixes.textContent += `
   @media (max-width: 899px) { .ttg-ui-card.ucp-pm-folder-panel { margin-left:0 !important; margin-right:0 !important; } }`;
 // (3.10) Midnight and Black: the reply box's tool icons (one dark grey picture) turned light, as on Classic Night
 if (darkTheme() && !classicNight) fixes.textContent += `
@@ -19296,11 +19431,33 @@ if (themes[current] && boardsDark()) fixes.textContent += `
     color:${themes[current][2]} !important; -webkit-text-fill-color:${themes[current][2]} !important; border-color:#555 !important; }
   div.sceditor-dropdown:not(#x) :is(input[type=button], input[type=submit], .button) { background:#018749 !important; color:#fff !important;
     -webkit-text-fill-color:#fff !important; border-color:#018749 !important; text-shadow:none !important; }`;
+// (3.35) the paper clip and the lock after a topic's title never get a line to themselves: they were little boxes, and a line can break
+// beside a box; now they're part of the words, with a word joiner (2060) that sticks them to the title's last word (the score has
+// one too, see topicScores). Classic hides the paper clips, Office both
+if (current !== 'Office') fixes.textContent += `
+  ul.topiclist.topics > li.row .list-inner > a.topictitle ~ span > i.icon:is(.icon-attachment, .icon-locked):not(#x) { display:inline !important;
+    width:auto !important; height:auto !important; margin:0 0 0 8px !important; padding:0 0 0 12px !important; font:11px/1 sans-serif !important;
+    background-size:12px 12px !important; background-position:0 50% !important; background-repeat:no-repeat !important; }
+  ul.topiclist.topics > li.row .list-inner > a.topictitle ~ span > i.icon:is(.icon-attachment, .icon-locked)::before { content:"\\2060" !important; padding:0 !important; }
+  /* "by name · time" with the hide button and the numbers beside it, see posterLines() (:not(#x): the forum has a display:block
+     !important of its own for this line) */
+  ul.topiclist.topics li.row .topic-poster:has(> [data-kds-ptext]):not(#x) { display:flex !important; align-items:baseline !important;
+    flex-wrap:nowrap !important; padding-right:0 !important; }
+  ul.topiclist.topics li.row .topic-poster > [data-kds-ptext] { flex:0 1 auto !important; min-width:0 !important; }
+  /* the button level with the middle of the first line, however tall the writing, and not making the line any taller */
+  ul.topiclist.topics li.row .topic-poster > [data-kds-ign-btn] { flex:none !important; order:1; align-self:flex-start !important;
+    font-size:inherit !important; line-height:inherit !important; height:22px !important; box-sizing:border-box !important;
+    display:inline-flex !important; align-items:center !important; margin-top:calc((1lh - 22px) / 2) !important; margin-bottom:calc((1lh - 22px) / 2) !important; }
+  /* the hide button after a title in search results: its place is kept at the end of the title's last word */
+  .postrow-topictitle > a.topictitle:has(+ [data-kds-ign-btn]):not(#x) { padding-right:26px !important; }
+  .postrow-topictitle > a.topictitle + [data-kds-ign-btn]:not(#x) { margin-left:-22px !important; }`;
 if (modernLook()) fixes.textContent += `
   ul.topiclist.topics > li.row dl.row-item > dt.item-name { display:flex !important; align-items:center !important; }
   ul.topiclist.topics > li.row dt.item-name > .posteravatar { flex:none !important; width:auto !important; height:auto !important; }
   ul.topiclist.topics > li.row dt.item-name > .list-inner { flex:1 1 auto !important; min-width:0 !important; }
-  ul.topiclist.topics > li.row:has(> [data-kds-corner]) dt.item-name { padding-right:26px !important; box-sizing:border-box !important; }
+  /* the pin's corner kept clear by a float at the title's first line: the lines under it run on to the row's edge ((3.35) the
+     whole row had 26px kept clear, and on narrow phones the hide button and the numbers dropped to lines of their own) */
+  ul.topiclist.topics > li.row:has(> [data-kds-corner]) dt.item-name > .list-inner::before { content:""; float:right; width:24px; height:22px; }
   .action-bar .pagination:has(> .viewforum-topic-count) { display:flex !important; flex-wrap:wrap !important;
     align-items:center !important; justify-content:space-between !important; gap:4px 12px !important; }
   .action-bar .pagination:has(> .viewforum-topic-count) > .viewforum-mark-actions { float:none !important; width:auto !important;
@@ -19316,10 +19473,6 @@ if (modernLook()) fixes.textContent += `
   ul.topiclist.topics li.row [data-kds-statline] > .pagination { margin:0 !important; flex:0 0 auto !important; flex-wrap:nowrap !important; max-width:none !important; }
   ul.topiclist.topics li.row [data-kds-statline] > .pagination ul { flex:0 0 auto !important; flex-wrap:nowrap !important; max-width:none !important; white-space:nowrap !important; }
   ul.topiclist.topics li.row [data-kds-stats-in] { flex:none !important; white-space:nowrap !important; font-size:0.92em !important; }
-  ul.topiclist.topics li.row .topic-poster:has(> [data-kds-stats-in]) { display:flex !important; align-items:baseline !important;
-    flex-wrap:nowrap !important; }
-  ul.topiclist.topics li.row .topic-poster > [data-kds-ptext] { flex:0 1 auto !important; min-width:0 !important; }
-  ul.topiclist.topics li.row .topic-poster > [data-kds-ign-btn] { flex:none !important; }
   /* (2.98) the paper clip, a score and a lock follow the title on its line (the title was an inline-block of its own) */
   ul.topiclist.topics > li.row dt.item-name > .list-inner > a.topictitle:not(#x) { display:inline !important; }
   /* the forum shows the phone copy of the numbers only up to 950px wide (the columns on the right above that) */
@@ -19328,9 +19481,8 @@ if (modernLook()) fixes.textContent += `
     gap:0 10px !important; margin:0 0 0 auto !important; padding:0 !important; width:auto !important; float:none !important; }
   ul.topiclist.topics li.row [data-kds-stats-in] .topic-stat { margin:0 !important; padding:0 !important;
     display:inline-flex !important; align-items:center !important; gap:3px !important; }
-  ul.topiclist.topics li.row .topic-poster > [data-kds-stats-in] { display:inline-flex !important; align-items:center !important;
-    gap:0 8px !important; margin:0 0 0 8px !important; padding:0 !important; width:auto !important; font-size:inherit !important;
-    vertical-align:middle !important; float:none !important; }
+  ul.topiclist.topics li.row .topic-poster > [data-kds-stats-in]:not(#x) { display:inline-flex !important; align-items:center !important; order:2;
+    gap:0 10px !important; margin:0 0 0 auto !important; padding:0 0 0 8px !important; width:auto !important; float:none !important; font-size:inherit !important; }
   }
   @media (min-width: 951px) { ul.topiclist.topics li.row [data-kds-stats-in] { display:none !important; } }
   ul.topiclist.topics li.row [data-kds-stats-in] b { font-weight:normal !important; }
@@ -19346,7 +19498,7 @@ if (modernLook()) fixes.textContent += `
     line-height:1.4 !important; ${fade('opacity:.75')}; border-radius:0 !important; }
   .topic-overview-meta .topic-overview-chip > i.icon { display:none !important; }
   .topic-overview-meta .topic-overview-chip:not(:has(.fa-lock)).topic-overview-state { display:none !important; }
-  .topic-overview-meta .topic-overview-chip:not(.hide) ~ .topic-overview-chip:not(.hide)::before { content:"·"; margin:0 6px; }
+  .topic-overview-meta .topic-overview-chip:not(.hide):not(.topic-overview-state) ~ .topic-overview-chip:not(.hide)::before { content:"·"; margin:0 -2px 0 6px; } /* (the chip's own 8px gap follows) */
   .topic-info-panel .action-bar.bar-top.topic-action-bar { display:flex !important; flex-wrap:wrap !important; gap:6px !important;
     align-items:center !important; margin:0 !important; padding:8px 0 0 !important; border:0 !important; }
   .topic-info-panel .action-bar.bar-top.topic-action-bar > * { margin:0 !important; float:none !important; }
@@ -19354,6 +19506,8 @@ if (modernLook()) fixes.textContent += `
     padding:0 10px !important; font-size:13px !important; line-height:30px !important; box-sizing:border-box !important;
     display:inline-flex !important; align-items:center !important; gap:5px !important; }
   .topic-info-panel .action-bar.bar-top.topic-action-bar .search-box { flex:0 0 auto !important; width:auto !important; }
+  .topic-info-panel .action-bar.bar-top.topic-action-bar .search-box .inputbox { height:32px !important; min-height:0 !important; padding:0 10px !important; }
+  .topic-info-panel .action-bar.bar-top.topic-action-bar .search-box fieldset { background:transparent !important; }
   .action-bar.bar-top.topic-action-bar > form[data-kds-sort-moved] { display:inline-flex !important; margin:0 !important;
     padding:0 !important; float:none !important; width:auto !important; vertical-align:top; }
 `;
