@@ -42,8 +42,8 @@ In Tampermonkey, the same thing is under **Utilities**.
 ## Getting started
 
 - Tap the **☰** button on the forum to open the menu.
-- **Theme** changes the look: Original, Green & White, Midnight, Black, Sepia, Retro, Classic (the 2008 board), Classic Night
-  and Office (the forum disguised as a spreadsheet). You can also [make your own](#make-your-own-theme).
+- **Theme** changes the look: Original, Green & White, Paradise (dark green and gold), Midnight, Black, Sepia, Retro, Classic (the
+  2008 board), Classic Night and Office (the forum disguised as a spreadsheet). You can also [make your own](#make-your-own-theme).
 - **Settings** turns the other features on and off. There's a search box at the top.
 
 ## How it works
@@ -57,7 +57,7 @@ Most of these can be switched on or off in Settings.
 
 ### Themes
 
-- Green & White, Midnight, Black and Sepia
+- Green & White, Paradise (dark green and gold), Midnight, Black and Sepia
 - Retro and Classic, which bring back the look of the old board, plus a dark version called Classic Night
 - Office, which disguises the forum as a spreadsheet for work
 - Themes in your own colours, which you can share as a short code
@@ -117,7 +117,7 @@ To share a theme, tap **Copy** and post the code. To use someone else's, tap **A
 **Save theme**. Here's one to try:
 
 ```
-kds-Paradise-0c3a27-eafff2-ffd54a
+kds-Bumblebee-141414-fff8b8-fff200
 ```
 
 Your own themes use the forum's normal layout, so Retro, Classic and Office can't be recoloured. If a code doesn't work, update the

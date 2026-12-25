@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Kerrydale Street themes
 // @namespace    kds-themes
-// @version      3.32
+// @version      3.33
 // @description  Themes, taskbar, filters and scoreboard for Kerrydale Street
 // @match        https://kerrydalestreet.co.uk/*
 // @match        https://www.kerrydalestreet.co.uk/*
@@ -181,6 +181,29 @@ function ownShades(o) {
 }
 const ownList = () => { const kept = readJson('kdsOwnThemes'), seen = new Set(); return (Array.isArray(kept) ? kept : []).map(o => ownShades(o))
   .filter(o => o && o.n && !seen.has(o.n.toLowerCase()) && seen.add(o.n.toLowerCase())); };
+// (3.33) built-in themes made the same way, from three colours. Paradise was only in the pictures of the theme maker's tests (the
+// user: "could this be a default theme ? I actually like it.")
+const madeThemes = [{ n: 'Paradise', bg: '#0c3a27', ink: '#eafff2', acc: '#ffd54a' }].map(ownShades);
+// an own theme changed its name, or (now = '') went: wherever the old name is kept
+function ownMoved(old, now) {
+  const put = (k, v) => localStorage.setItem(k, JSON.stringify(v)), pick = readJson('kdsNightPick'), kept = readJson('kdsSettings');
+  if (localStorage.getItem('kdsTheme') === old) { if (now) localStorage.setItem('kdsTheme', now); else localStorage.removeItem('kdsTheme'); }
+  if (pick.theme === old) { if (now) put('kdsNightPick', { ...pick, theme: now }); else localStorage.removeItem('kdsNightPick'); }
+  if (kept.night === old) put('kdsSettings', { ...kept, night: now });
+}
+// an own theme saved under one of their names before it was built in (Paradise was the guide's example code in 3.31 and 3.32): with
+// the same colours it is that theme, so only the built-in one stays; with others it gets a 2, and stays the theme in use if it was
+try {
+  madeThemes.forEach(m => {
+    const list = ownList(), called = n => list.find(o => o.n.toLowerCase() === n.toLowerCase()), mine = called(m.n);
+    if (!mine) return;
+    let now = m.n;
+    if (['bg', 'ink', 'acc'].some(k => mine[k] !== m[k])) for (let i = 2; called(now) || now === m.n; i++) now = m.n + ' ' + i;
+    localStorage.setItem('kdsOwnThemes', JSON.stringify(list.filter(o => o !== mine || now !== m.n)
+      .map(({ n, bg, ink, acc }) => ({ n: n === mine.n ? now : n, bg, ink, acc }))));
+    ownMoved(mine.n, now);
+  });
+} catch (e) { /* no storage: main() keeps the names apart */ }
 const ownThemes = ownList();
 
 // ---------- Cover the page until it's ready, so changes aren't seen ----------
@@ -190,7 +213,7 @@ const coverColours = { 'Green & White': '#f2f7f3', Midnight: '#121212',
 const coverName = nightTheme() || localStorage.getItem('kdsTheme');
 const cover = document.createElement('style');
 cover.textContent = 'html { background:' +
-  ((ownThemes.find(o => o.n === coverName) || {}).page || coverColours[coverName] || '#fff') +
+  (([...madeThemes, ...ownThemes].find(o => o.n === coverName) || {}).page || coverColours[coverName] || '#fff') +
   ' !important; } body { opacity:0 !important; }';
 if (document.documentElement) document.documentElement.appendChild(cover);
 else new MutationObserver((changes, watcher) => {
@@ -209,10 +232,12 @@ if (document.designMode === 'on' || document.body.isContentEditable) return;
 const myLogo = '';
 const lolhunsUrl = 'https://groups.tapatalk-cdn.com/smilies/58782/1536808141.8519-smiley.gif';
 
+const themeRow = o => [o.page, o.bg, o.ink, o.acc];
 const themes = { // name: [background, panels, text, links]
   Original: null,
   'Green & White': ['repeating-linear-gradient(#018749 0 60px,#fff 60px 120px)',
                     '#ffffff','#10251a','#067a3c'],
+  Paradise: themeRow(madeThemes[0]),                    // (3.33) dark green and gold
   Midnight: ['#121212','#1c1c1c','#e8e8e8','#ffb347'],
   Black:    ['#000000','#111111','#d0d0d0','#4ade80'],
   Sepia:    ['#f4ecd8','#fbf5e6','#3b2f20','#8a4b08'],
@@ -222,10 +247,11 @@ const themes = { // name: [background, panels, text, links]
   'Classic Night': ['#141414','#1f1f1f','#dcdcdc','#e8e8e8'],
   Office:   ['#ffffff','#ffffff','#000000','#000000']   // (2.77) a dull work spreadsheet, to hide the forum at work
 };
-// (3.31) my own themes come after those. ownNow(): the one in use, if it's one of them
+// (3.31) my own themes come after those. ownNow(): the theme in use, if it's made from three colours (one of mine, or Paradise)
 const builtIn = Object.keys(themes);
-ownThemes.forEach(o => { while (builtIn.some(n => n.toLowerCase() === o.n.toLowerCase())) o.n += ' 2'; themes[o.n] = [o.page, o.bg, o.ink, o.acc]; });
-const ownNow = () => ownThemes.find(o => o.n === current);
+ownThemes.forEach(o => { while (builtIn.some(n => n.toLowerCase() === o.n.toLowerCase())) o.n += ' 2'; themes[o.n] = themeRow(o); });
+const threeColours = [...madeThemes, ...ownThemes];
+const ownNow = () => threeColours.find(o => o.n === current);
 // light writing on a dark ground
 const darkTheme = () => current === 'Midnight' || current === 'Black' || classicNight || !!(ownNow() || {}).dark;
 // the green of edges, saved bookmarks and the like: an own theme's link colour there (green on a green page can't be seen)
@@ -7947,7 +7973,7 @@ function openOpponent(game) {
 
 // ---------- Referees (3.30) ----------
 // Who has Celtic's next game, and how Celtic have got on with each referee. ESPN names none and the BBC gives them a game at a time,
-// so the hourly GitHub job (tools/refs.js) keeps refs.json on the feeds branch: every competitive game since January 2020 (the
+// so a GitHub job (tools/refs.js) keeps refs.json on the feeds branch: every competitive game since January 2020 (the
 // BBC has nothing older) with its referee, score, cards and penalties scored, and who's been named for the next fortnight's games.
 // One file, ~8KB gzipped, kept 30 min in sessionStorage kdsRefs. ⚽ Fixtures' next-game card shows the name and W D L; a tap opens
 // kds-refs: that referee's record and games, then every referee, this season or since 2020 (localStorage kdsRefPick {now, sort});
@@ -12325,7 +12351,7 @@ async function openNews() {
 // ---------- Celtic videos (2.68) ----------
 // ☰ "🎬 Videos": kds-videos, a board like 📰 News, with the latest YouTube videos of Celtic FC, A Celtic State of Mind, The Huddle
 // Breakdown, Ryan118 and The Cynic. YouTube's own feeds can't be read from the forum's page (no CORS), so a GitHub job in this
-// repository (tools/videos.js, .github/workflows/videos.yml, every hour) reads each channel's feed and writes videos.json to the
+// repository (tools/videos.js, .github/workflows/videos.yml, every 15 minutes) reads each channel's feed and writes videos.json to the
 // feeds branch: {at, channels [{key, name, title, url, ok}], videos [{id, title, at, views, short, ch}]} (raw.githubusercontent.com,
 // CORS *). Kept 10 min in sessionStorage kdsVideos; the newest video time seen in localStorage kdsVideoSeen; every 30 min a look
 // (kdsVideoMeta {at, ts[]}) for "🎬 Videos (3)" on the ☰ button. Tabs Latest / Most watched (last 7 days by views) + a chip per
@@ -12629,7 +12655,7 @@ function warmNow() {
 }
 function warmApply(force) {
   // (never while the theme maker's open: the colours in it would look wrong)
-  const on = force || (cfg.nightWarm && warmNow() && (cfg.nightWarmOwn || !ownNow()) && !document.querySelector('kds-maker'));
+  const on = force || (cfg.nightWarm && warmNow() && (cfg.nightWarmOwn || !ownThemes.some(o => o.n === current)) && !document.querySelector('kds-maker'));
   let el = document.querySelector('kds-warm');
   if (!on) { if (el) el.remove(); return; }
   const [warm, dim] = (force || cfg.nightWarmLevel) === 'strong' ? [0.3, 0.14] : [0.16, 0.06];
@@ -16467,7 +16493,7 @@ function openSettings() {
       ${settingsThemeCss}
     </style>
     <div class="back"><div class="panel">
-      <div class="head"><b>Settings</b><span>Version 3.32</span></div>
+      <div class="head"><b>Settings</b><span>Version 3.33</span></div>
       <div class="sfind"><input type="text" id="sfind" placeholder="Search settings" autocomplete="off" enterkeyhint="search"><div id="sfindNote" class="note"></div></div>
       <details open><summary>Words</summary>
         <label>Word filter (one per line: word = new word)</label>
@@ -16850,12 +16876,12 @@ function openSettings() {
 // The user on 3.31: yellow writing "barely looked yellow, more gold", "the whole page keeps changing colour as you edit". So only the
 // sample changes now, and it stays on screen while the rest scrolls; the board keeps the colours of the theme in use. The night
 // screen's orange tint is lifted while it's open, and left off own themes (warmApply): yellow is gold under it.
-// A theme is shared as a code, kds-Paradise-0c3a27-eafff2-ffd54a (no colon: ":P" is a smiley); one posted on the forum is read with
+// A theme is shared as a code, kds-Bumblebee-141414-fff8b8-fff200 (no colon: ":P" is a smiley); one posted on the forum is read with
 // other words round it. Saving puts the theme on straight away. What's on the board is kept in sessionStorage kdsMaker until it's
 // saved, so a tap outside doesn't lose it.
-const makerFrom = { Original: ['#ffffff', '#10251a', '#018749'], Midnight: ['#1c1c1c', '#e8e8e8', '#ffb347'],
-  Black: ['#111111', '#d0d0d0', '#4ade80'], Sepia: ['#fbf5e6', '#3b2f20', '#8a4b08'] };
 const makerKeys = ['bg', 'ink', 'acc'];
+const makerFrom = { Original: ['#ffffff', '#10251a', '#018749'], Paradise: makerKeys.map(k => madeThemes[0][k]), Midnight: ['#1c1c1c', '#e8e8e8', '#ffb347'],
+  Black: ['#111111', '#d0d0d0', '#4ade80'], Sepia: ['#fbf5e6', '#3b2f20', '#8a4b08'] };
 // the ready-made colours, eight to a row
 const makerHues = ['grey', 'red', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink'];
 const makerSwatches = {
@@ -16876,13 +16902,6 @@ const ownCode = o => 'kds-' + o.n + '-' + makerKeys.map(k => o[k].slice(1)).join
 function ownRead(words) {   // (a phone or the forum may have turned the dashes into – or —)
   const m = String(words).match(/kds\s*[-–—:]\s*([^\n]{0,40}?)\s*[-–—]\s*#?([0-9a-f]{6})\s*[-–—]\s*#?([0-9a-f]{6})\s*[-–—]\s*#?([0-9a-f]{6})(?![0-9a-z]|\s*[-–—]\s*[0-9a-f]{6}(?![0-9a-z]))/i);
   return m ? { n: ownName(m[1]), bg: '#' + m[2].toLowerCase(), ink: '#' + m[3].toLowerCase(), acc: '#' + m[4].toLowerCase() } : null;
-}
-// a theme changed its name, or (now = '') went: wherever the old name is kept
-function ownMoved(old, now) {
-  if (localStorage.getItem('kdsTheme') === old) { if (now) localStorage.setItem('kdsTheme', now); else localStorage.removeItem('kdsTheme'); }
-  if (load('kdsNightPick', {}).theme === old) localStorage.removeItem('kdsNightPick');
-  const kept = load('kdsSettings', {});
-  if (kept.night === old) { kept.night = now; save('kdsSettings', kept); }
 }
 function openMaker() {
   const saved = ownList();
@@ -17075,9 +17094,11 @@ function openMaker() {
   };
   q('#paste').oninput = () => {
     const words = q('#paste').value.trim(), told = q('#told'), o = ownRead(words);
-    told.className = 'say bad';
+    const there = o && madeThemes.find(m => makerKeys.every(k => m[k] === o[k]));   // (Paradise's code was in the guide)
+    told.className = 'say ' + (there ? 'good' : 'bad');
     if (!words) told.textContent = '';
-    else if (!o) told.textContent = 'That isn\'t a whole theme code. One looks like kds-Paradise-0c3a27-eafff2-ffd54a.';
+    else if (!o) told.textContent = 'That isn\'t a whole theme code. One looks like kds-Bumblebee-141414-fff8b8-fff200.';
+    else if (there) told.textContent = 'That\'s ' + there.n + ', which comes with the script now: it\'s in the list of themes.';
     else {
       st = { base: 'Original', new: true, n: o.n, pick: st.pick, c: {} };
       makerKeys.forEach(k => { st.c[k] = dial(o[k]); });
