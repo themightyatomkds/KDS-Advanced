@@ -1,5 +1,5 @@
 // Celtic videos for the script's ☰ 🎬 Videos board (2.68).
-// Run every hour by .github/workflows/videos.yml on GitHub's machines (a page on kerrydalestreet.co.uk can't read YouTube's feeds:
+// Run every 15 minutes by .github/workflows/videos.yml on GitHub's machines (a page on kerrydalestreet.co.uk can't read YouTube's feeds:
 // they send no Access-Control-Allow-Origin). Each channel's own feed (youtube.com/feeds/videos.xml?channel_id=UC..., the latest 15
 // videos, no key needed) is read and everything written to one small JSON file, published on the repository's "feeds" branch,
 // which the script reads from raw.githubusercontent.com (CORS *).
@@ -35,15 +35,19 @@ const headers = {
   // skips the "before you continue" consent page
   Cookie: 'CONSENT=YES+cb; SOCS=CAI'
 };
-// YouTube sometimes answers 503 / 429 / 500 for a minute or two: asked again after 5s, 15s and 30s
+// YouTube sometimes answers 503 / 429 / 500 for a minute or two: asked again after 5s, 15s and 30s, but not once this has been
+// going for four minutes (the whole job gets ten, and the referees come after this)
+const started = Date.now();
 const get = async url => {
   for (let i = 0; ; i++) {
-    let r;
-    try { r = await fetch(url, { headers, redirect: 'follow' }); }
-    catch (e) { if (i < 3) { await new Promise(ok => setTimeout(ok, [5, 15, 30][i] * 1000)); continue; } throw e; }
-    if (r.ok) return r.text();
-    if (i < 3 && (r.status === 429 || r.status >= 500)) { await new Promise(ok => setTimeout(ok, [5, 15, 30][i] * 1000)); continue; }
-    throw new Error(r.status + ' ' + url);
+    try {
+      const r = await fetch(url, { headers, redirect: 'follow', signal: AbortSignal.timeout(20000) });
+      if (r.ok) return await r.text();
+      throw Object.assign(new Error(r.status + ' ' + url), { final: r.status !== 429 && r.status < 500 });
+    } catch (e) {
+      if (e.final || i >= 3 || Date.now() - started > 4 * 6e4) throw e;
+      await new Promise(ok => setTimeout(ok, [5, 15, 30][i] * 1000));
+    }
   }
 };
 const unxml = s => String(s || '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
@@ -96,13 +100,23 @@ async function feed(id) {
   return { author, videos };
 }
 
+const [prevPath, outPath] = process.argv.length > 3 ? process.argv.slice(2) : [null, process.argv[2] || 'videos.json'];
+let prev = {};
+try { prev = (prevPath && JSON.parse(fs.readFileSync(prevPath, 'utf8'))) || {}; } catch (e) { /* none yet */ }
+// Nothing new this time: the last good file stays up as it is. The run only fails, which makes GitHub send an email, once that file
+// is over a day old, and the file then notes when (warned): one email a day at most, however often the job runs
+function nothingNew(why) {
+  const hours = t => (Date.now() - (Number(t) || 0)) / 36e5;
+  console.log(why + '; the last good file is ' + (prev.at ? hours(prev.at).toFixed(1) + 'h old' : 'missing') + ' and stays as it is');
+  if (hours(prev.at) <= 24 || hours(prev.warned) <= 24) return;
+  fs.writeFileSync(outPath, JSON.stringify({ ...prev, warned: Date.now() }));
+  process.exitCode = 1;
+}
+
 (async () => {
-  const [prevPath, outPath] = process.argv.length > 3 ? process.argv.slice(2) : [null, process.argv[2] || 'videos.json'];
-  let prev = {};
-  try { prev = prevPath ? JSON.parse(fs.readFileSync(prevPath, 'utf8')) : {}; } catch (e) { prev = {}; }
   const prevCh = Object.fromEntries((prev.channels || []).map(c => [c.key, c]));
   const out = { at: Date.now(), channels: [], videos: [] };
-  for (const c of channels) {
+  const one = async c => {
     const kept = prevCh[c.key];
     const ch = { key: c.key, name: c.name, sig: sig(c), id: null, title: '', how: '', url: '', ok: false, at: kept ? kept.at || 0 : 0 };
     if (c.hl) ch.hl = 1;
@@ -126,17 +140,13 @@ async function feed(id) {
       } catch (e) { ch.error = String(e.message || e); }
     } else ch.error = 'channel not found';
     console.log(c.key, ch.ok ? 'ok' : 'FAILED', ch.id || '-', JSON.stringify(ch.title), ch.how, vids.length + ' videos', ch.error || '');
-    out.channels.push(ch);
-    out.videos.push(...vids);
-  }
-  out.videos.sort((a, b) => b.at - a.at);
-  // nothing came through: the last good file stays up (nothing written, nothing published); the run only fails (and GitHub
-  // emails) once that file is a day old, so a short YouTube outage doesn't send a failure email
-  if (!out.channels.some(c => c.ok)) {
-    const age = (Date.now() - (Number(prev.at) || 0)) / 36e5;
-    console.log('No channel came through; the last good file is ' + (prev.at ? age.toFixed(1) + 'h old' : 'missing') + ', kept as it is');
-    if (!prev.at || age > 24) process.exit(1);
-    return;
-  }
+    return { ch, vids };
+  };
+  // four at a time: one after another, a bad spell at YouTube (nearly a minute of waiting for each channel that fails) took six minutes
+  const left = channels.map((c, i) => [c, i]), got = [];
+  await Promise.all([1, 2, 3, 4].map(async () => { while (left.length) { const [c, i] = left.shift(); got[i] = await one(c); } }));
+  out.channels = got.map(g => g.ch);
+  out.videos = got.flatMap(g => g.vids).sort((a, b) => b.at - a.at);
+  if (!out.channels.some(c => c.ok)) { nothingNew('No channel came through'); return; }
   fs.writeFileSync(outPath, JSON.stringify(out));
-})();
+})().catch(e => { console.log(e); nothingNew('Stopped by the error above'); });

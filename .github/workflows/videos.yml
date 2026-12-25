@@ -1,11 +1,13 @@
-# Small files for the script, made every hour and put on the "feeds" branch (one commit, replaced each time, so it never grows):
+# Small files for the script, made every 15 minutes and put on the "feeds" branch (one commit, replaced each time, so it never grows):
 #   videos.json  the channels' latest videos, for the ☰ 🎬 Videos board (tools/videos.js)
 #   refs.json    who refereed each Celtic game and who has the next one, for ⚽ Fixtures (tools/refs.js)
 # The script reads them from https://raw.githubusercontent.com/themightyatomkds/Kds-Advanced/refs/heads/feeds/
 name: Celtic videos and referees
 on:
   schedule:
-    - cron: '17 * * * *'
+    # GitHub leaves out a lot of scheduled runs when it's busy, most of all on the hour (asked once an hour, it ran every 3 to
+    # 10 hours, 19-24 Dec 2026), so it's asked four times an hour, off the busy minutes
+    - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
   push:
     branches: [main]

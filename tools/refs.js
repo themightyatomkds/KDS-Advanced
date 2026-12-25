@@ -1,5 +1,5 @@
 // Referee watch (3.30): who refereed each Celtic game, for the referee on the script's ⚽ Fixtures card and its Referees board.
-// Run every hour by .github/workflows/videos.yml on GitHub's machines, so a phone reads one small file (refs.json, on the
+// Run every 15 minutes by .github/workflows/videos.yml on GitHub's machines, so a phone reads one small file (refs.json, on the
 // repository's "feeds" branch) instead of asking the BBC hundreds of times.
 //   node tools/refs.js <previous refs.json or nothing> <output refs.json>
 // From the BBC scores pages' own data (no key, unofficial): Celtic's games a month at a time (sport-data-scores-fixtures, team:celtic;
@@ -81,10 +81,21 @@ function cards(team) {
 const goals = x => /^\d+$/.test(String(x)) ? Number(x) : NaN;
 const pensScored = t => (t.actions || []).flatMap(p => p.actions || []).filter(a => a.type === 'Penalty').length;
 
+const [prevPath, outPath] = process.argv.length > 3 ? process.argv.slice(2) : [null, process.argv[2] || 'refs.json'];
+let last = {};
+try { last = (prevPath && JSON.parse(fs.readFileSync(prevPath, 'utf8'))) || {}; } catch (e) { /* none yet */ }
+// Nothing new this time: the last good file stays up as it is. The run only fails, which makes GitHub send an email, once that file
+// is over a day old, and the file then notes when (warned): one email a day at most, however often the job runs
+function nothingNew(why) {
+  const hours = t => (Date.now() - (Number(t) || 0)) / 36e5;
+  console.log(why + '; the last good file is ' + (last.at ? hours(last.at).toFixed(1) + 'h old' : 'missing') + ' and stays as it is');
+  if (hours(last.at) <= 24 || hours(last.warned) <= 24) return;
+  fs.writeFileSync(outPath, JSON.stringify({ ...last, warned: Date.now() }));
+  process.exitCode = 1;
+}
+
 (async () => {
-  const [prevPath, outPath] = process.argv.length > 3 ? process.argv.slice(2) : [null, process.argv[2] || 'refs.json'];
-  let prev = {};
-  try { prev = prevPath ? JSON.parse(fs.readFileSync(prevPath, 'utf8')) : {}; } catch (e) { prev = {}; }
+  let prev = last;
   if (prev.v !== 1 || !Array.isArray(prev.games) || !Array.isArray(prev.refs)) prev = { games: [], refs: [], next: [], missing: [] };
   const now = Date.now();
   const refs = prev.refs.map(r => r.slice());
@@ -131,14 +142,7 @@ const pensScored = t => (t.actions || []).flatMap(p => p.actions || []).filter(a
       shoot ? 'pens ' + so[0] + '-' + so[1] : period === 'AET' ? 'aet' : '', place(ref), yc, oyc, rc, orc, pensScored(g.us), pensScored(g.them)]);
   });
   const all = [...games.values()].sort((a, b) => a[0] < b[0] ? -1 : 1);
-  // nothing came through: the last good file stays up. The run only fails once that file is a day old, and then only the one at
-  // noon, so GitHub sends one email a day at most
-  if (!list.length || !all.length) {
-    const age = (now - (Number(prev.at) || 0)) / 36e5;
-    console.log('Nothing written, the BBC didn\'t answer; the last good file is ' + (prev.at ? age.toFixed(1) + 'h old' : 'missing'));
-    if ((!prev.at || age > 24) && new Date(now).getUTCHours() === 12) process.exitCode = 1;
-    return;
-  }
+  if (!list.length || !all.length) { nothingNew('Nothing came from the BBC'); return; }
   // something failed: a referee already named for a game still to come isn't lost
   if (failed.length) (prev.next || []).forEach(n => { if (n.start > now - day && !next.some(x => ymd(x.start) === ymd(n.start))) next.push(n); });
   // where the next run starts looking: something failed, or a game without a referee yet (for two months)
@@ -150,4 +154,4 @@ const pensScored = t => (t.actions || []).flatMap(p => p.actions || []).filter(a
   console.log(all.length + ' games (' + (all.length - prev.games.length) + ' new), ' + refs.length + ' referees, ' + missing.size + ' without one' +
     (failed.length ? ', to try again: ' + [...new Set(failed)].join(' ') : '') + ' | next: ' +
     (out.next.map(n => ymd(n.start) + ' ' + n.opp + ': ' + refs[n.ref][1] + (n.var ? ' (VAR ' + n.var + ')' : '')).join(', ') || 'nobody named yet'));
-})();
+})().catch(e => { console.log(e); nothingNew('Stopped by the error above'); });
