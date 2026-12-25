@@ -43,7 +43,7 @@ In Tampermonkey, the same thing is under **Utilities**.
 
 - Tap the **☰** button on the forum to open the menu.
 - **Theme** changes the look: Original, Green & White, Midnight, Black, Sepia, Retro, Classic (the 2008 board), Classic Night
-  and Office (the forum disguised as a spreadsheet).
+  and Office (the forum disguised as a spreadsheet). You can also [make your own](#make-your-own-theme).
 - **Settings** turns the other features on and off. There's a search box at the top.
 
 ## How it works
@@ -60,6 +60,7 @@ Most of these can be switched on or off in Settings.
 - Green & White, Midnight, Black and Sepia
 - Retro and Classic, which bring back the look of the old board, plus a dark version called Classic Night
 - Office, which disguises the forum as a spreadsheet for work
+- Themes in your own colours, which you can share as a short code
 - A different theme at night, switched by itself
 
 ### Match days
@@ -103,6 +104,24 @@ Most of these can be switched on or off in Settings.
 - Panels for the NFL, NBA, NHL, F1 and tennis threads
 - Word swaps and highlighted words
 - A wee game called Sack the Board
+
+## Make your own theme
+
+1. Tap **☰**, then **Settings**, open **Own themes** and tap **Make a theme**.
+2. Pick a theme to start from and give yours a name.
+3. Tap **Background**, **Writing** or **Links, buttons** and move the sliders. You can see how it looks as you go, and it tells
+   you if the writing would be hard to read.
+4. Tap **Save theme**. It joins the other themes, and only you see it.
+
+To share a theme, tap **Copy** and post the code. To use someone else's, tap **Add from a code**, paste the code in and tap
+**Save theme**. Here's one to try:
+
+```
+kds-Paradise-0c3a27-eafff2-ffd54a
+```
+
+Your own themes use the forum's normal layout, so Retro, Classic and Office can't be recoloured. The sliders leave out blue, and
+codes with blue in them can't be added.
 
 ## Good to know
 
